@@ -234,4 +234,76 @@ class PageCurlGeometryTest {
         backAgain.x shouldBe (w plusOrMinus 0.1f)
         backAgain.y shouldBe (h plusOrMinus 0.1f)
     }
+
+    @Test
+    fun `flap shadow and under shadow meshes stay finite and fade out cleanly at endpoints`() {
+        val w = 1080f
+        val h = 1920f
+        val start = PageCurlGeometry.computeState(
+            mode = CurlMode.RIGHT_TO_LEFT,
+            viewW = w,
+            viewH = h,
+            rawTx = w - 1f,
+            rawTy = h,
+            anchorY = h,
+        )
+        PageCurlGeometry.buildFlapShadowMesh(start) shouldBe null
+
+        val mid = PageCurlGeometry.computeState(
+            mode = CurlMode.RIGHT_TO_LEFT,
+            viewW = w,
+            viewH = h,
+            rawTx = 0f,
+            rawTy = h - 180f,
+            anchorY = h,
+        )
+        val underShadow = PageCurlGeometry.buildUnderShadowMesh(mid).shouldNotBeNull()
+        val flapShadow = PageCurlGeometry.buildFlapShadowMesh(mid).shouldNotBeNull()
+
+        listOf(underShadow, flapShadow).forEach { mesh ->
+            (mesh.indexCount > 0) shouldBe true
+            (mesh.indexCount % 3) shouldBe 0
+            for (i in 0 until mesh.vertCount * 2) {
+                mesh.verts[i].isFinite() shouldBe true
+                mesh.shadeCoords[i].isFinite() shouldBe true
+            }
+            for (i in 0 until mesh.indexCount) {
+                val idx = mesh.indices[i].toInt()
+                (idx >= 0 && idx < mesh.vertCount) shouldBe true
+            }
+        }
+    }
+
+    @Test
+    fun `critically damped spring starts accurately preserves velocity and settles smoothly`() {
+        val start = 200f
+        val target = -1000f
+        val velocity = -2400f
+
+        val atZero = PageCurlGeometry.evalCriticallyDampedSpring(start, target, velocity, elapsedSeconds = 0f)
+        atZero shouldBe (start plusOrMinus 0.01f)
+
+        val early = PageCurlGeometry.evalCriticallyDampedSpring(start, target, velocity, elapsedSeconds = 0.016f)
+        (early < start) shouldBe true
+
+        val settled = PageCurlGeometry.evalCriticallyDampedSpring(start, target, velocity, elapsedSeconds = 0.5f)
+        settled shouldBe (target plusOrMinus 15f)
+    }
+
+    @Test
+    fun `CurlMeshBuffer reuses allocated arrays across repeated frames`() {
+        val w = 1080f
+        val h = 1920f
+        val buffer = CurlMeshBuffer()
+        val stateA = PageCurlGeometry.computeState(CurlMode.RIGHT_TO_LEFT, w, h, 300f, h - 100f, h)
+        val stateB = PageCurlGeometry.computeState(CurlMode.RIGHT_TO_LEFT, w, h, -100f, h - 120f, h)
+
+        val meshA = PageCurlGeometry.buildFrontMesh(stateA, buffer).shouldNotBeNull()
+        val vertsRef = meshA.verts
+        val indicesRef = meshA.indices
+
+        val meshB = PageCurlGeometry.buildFrontMesh(stateB, buffer).shouldNotBeNull()
+        (meshB.verts === vertsRef) shouldBe true
+        (meshB.indices === indicesRef) shouldBe true
+    }
 }

@@ -25,6 +25,7 @@ import coil3.dispose
 import coil3.imageLoader
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import coil3.request.allowHardware
 import coil3.request.crossfade
 import coil3.size.Precision
 import coil3.size.ViewSizeResolver
@@ -351,7 +352,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
             }
             is BufferedSource -> {
                 if (!isWebtoon || alwaysDecodeLongStripWithSSIV) {
-                    setHardwareConfig(ImageUtil.canUseHardwareBitmap(data))
+                    setHardwareConfig(config.allowHardwareBitmap && ImageUtil.canUseHardwareBitmap(data))
                     setImage(ImageSource.inputStream(data.inputStream()))
                     isVisible = true
                     return@apply
@@ -361,6 +362,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
                     .data(data)
                     .memoryCachePolicy(CachePolicy.DISABLED)
                     .diskCachePolicy(CachePolicy.DISABLED)
+                    .allowHardware(config.allowHardwareBitmap)
                     .target(
                         onSuccess = { result ->
                             val image = result as BitmapImage
@@ -438,6 +440,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
             .data(data)
             .memoryCachePolicy(CachePolicy.DISABLED)
             .diskCachePolicy(CachePolicy.DISABLED)
+            .allowHardware(config.allowHardwareBitmap)
             .target(
                 onSuccess = { result ->
                     val drawable = result.asDrawable(context.resources)
@@ -462,7 +465,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
     }
 
     /**
-     * All of the config except [zoomDuration] will only be used for non-animated image.
+     * All of the config except [zoomDuration] and [allowHardwareBitmap] will only be used for non-animated image.
      */
     data class Config(
         val zoomDuration: Int,
@@ -470,6 +473,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
         val cropBorders: Boolean = false,
         val zoomStartPosition: ZoomStartPosition = ZoomStartPosition.CENTER,
         val landscapeZoom: Boolean = false,
+        val allowHardwareBitmap: Boolean = true,
     )
 
     enum class ZoomStartPosition {

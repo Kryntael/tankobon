@@ -155,20 +155,22 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         curlView.setReaderTheme(config.theme)
 
         pager.tapListener = { event ->
-            val viewPosition = IntArray(2)
-            pager.getLocationOnScreen(viewPosition)
-            val viewPositionRelativeToWindow = IntArray(2)
-            pager.getLocationInWindow(viewPositionRelativeToWindow)
-            val pos = PointF(
-                (event.rawX - viewPosition[0] + viewPositionRelativeToWindow[0]) / pager.width,
-                (event.rawY - viewPosition[1] + viewPositionRelativeToWindow[1]) / pager.height,
-            )
-            when (config.navigator.getAction(pos)) {
-                NavigationRegion.MENU -> activity.toggleMenu()
-                NavigationRegion.NEXT -> moveToNext()
-                NavigationRegion.PREV -> moveToPrevious()
-                NavigationRegion.RIGHT -> moveRight()
-                NavigationRegion.LEFT -> moveLeft()
+            if (pager.width > 0 && pager.height > 0) {
+                val viewPosition = IntArray(2)
+                pager.getLocationOnScreen(viewPosition)
+                val viewPositionRelativeToWindow = IntArray(2)
+                pager.getLocationInWindow(viewPositionRelativeToWindow)
+                val pos = PointF(
+                    (event.rawX - viewPosition[0] + viewPositionRelativeToWindow[0]) / pager.width,
+                    (event.rawY - viewPosition[1] + viewPositionRelativeToWindow[1]) / pager.height,
+                )
+                when (config.navigator.getAction(pos)) {
+                    NavigationRegion.MENU -> activity.toggleMenu()
+                    NavigationRegion.NEXT -> moveToNext()
+                    NavigationRegion.PREV -> moveToPrevious()
+                    NavigationRegion.RIGHT -> moveRight()
+                    NavigationRegion.LEFT -> moveLeft()
+                }
             }
         }
         pager.longTapListener = f@{
@@ -196,11 +198,19 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             curlView.setReaderTheme(theme)
         }
 
+        var lastPageCurlEnabled = config.pageTurnAnimation == ReaderPreferences.PageTurnAnimation.PAGE_CURL
         config.pageTurnAnimationChangedListener = { mode ->
-            if (mode != ReaderPreferences.PageTurnAnimation.PAGE_CURL && curlController.isActive) {
+            val pageCurlEnabled = mode == ReaderPreferences.PageTurnAnimation.PAGE_CURL
+            if (!pageCurlEnabled && curlController.isActive) {
                 curlController.destroy()
                 isCurlIdle = true
                 isIdle = isPagerIdle && isCurlIdle
+            }
+            if (pageCurlEnabled != lastPageCurlEnabled) {
+                lastPageCurlEnabled = pageCurlEnabled
+                // Reload pages so SubsamplingScaleImageView/Coil switch between hardware and
+                // software bitmaps immediately (software bitmaps are required for curl snapshots).
+                refreshAdapter()
             }
         }
 
@@ -379,6 +389,11 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
      * Tells this viewer to move to the given [page].
      */
     override fun moveToPage(page: ReaderPage) {
+        if (curlController.isActive) {
+            curlController.destroy()
+            isCurlIdle = true
+            isIdle = isPagerIdle && isCurlIdle
+        }
         val position = adapter.items.indexOf(page)
         if (position != -1) {
             val currentPosition = pager.currentItem

@@ -47,6 +47,9 @@ abstract class ViewerConfig(readerPreferences: ReaderPreferences, private val sc
         protected set
 
     init {
+        pageTurnAnimation = readerPreferences.pageTurnAnimation.get()
+        usePageTransitions = pageTurnAnimation != ReaderPreferences.PageTurnAnimation.NONE
+
         readerPreferences.readWithLongTap
             .register({ longTapEnabled = it })
 

@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.reader.viewer.pager
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -82,6 +83,45 @@ data class CurlMesh(
 )
 
 /**
+ * Reusable mesh buffer pool owned by [PageCurlView] to eliminate per-frame array allocations
+ * during 60/120 Hz interactive curls.
+ */
+class CurlMeshBuffer {
+    var verts: FloatArray = FloatArray(0)
+        private set
+    var texs: FloatArray = FloatArray(0)
+        private set
+    var shadeCoords: FloatArray = FloatArray(0)
+        private set
+    var indices: ShortArray = ShortArray(0)
+        private set
+    internal val uStopScratch = ArrayList<Float>(32)
+
+    fun ensureCapacity(vertCount: Int, indexCount: Int) {
+        val floatsNeeded = vertCount * 2
+        if (verts.size < floatsNeeded) {
+            verts = FloatArray(floatsNeeded)
+            texs = FloatArray(floatsNeeded)
+            shadeCoords = FloatArray(floatsNeeded)
+        }
+        if (indices.size < indexCount) {
+            indices = ShortArray(indexCount)
+        }
+    }
+
+    fun toMesh(vertCount: Int, indexCount: Int): CurlMesh {
+        return CurlMesh(
+            verts = verts,
+            texs = texs,
+            shadeCoords = shadeCoords,
+            indices = indices,
+            vertCount = vertCount,
+            indexCount = indexCount,
+        )
+    }
+}
+
+/**
  * Pure Kotlin geometry and 3D cylinder projection math for Google Play Books–style page curls.
  */
 object PageCurlGeometry {
@@ -91,10 +131,12 @@ object PageCurlGeometry {
     private const val PI_F = PI.toFloat()
     private const val HALF_PI_F = (PI / 2.0).toFloat()
     private const val CAMERA_DISTANCE_MULTIPLIER = 3.0f
-    private const val MAX_RADIUS_FRACTION = 0.13f
-    private const val MAX_CYLINDER_SEGMENTS = 10
+    private const val MAX_RADIUS_FRACTION = 0.135f
+    private const val MAX_CYLINDER_SEGMENTS = 16
     private const val MAX_FLAT_SEGMENTS = 2
-    private const val MAX_TANGENT_SEGMENTS = 10
+    private const val MAX_TANGENT_SEGMENTS = 12
+    private val SHADOW_U_COUNT = 6
+    private val FLAP_SHADOW_U_COUNT = 40
 
     fun canonicalDimensions(mode: CurlMode, viewW: Float, viewH: Float): CurlDimensions {
         return when (mode) {
@@ -312,6 +354,25 @@ object PageCurlGeometry {
     }
 
     /**
+     * Evaluates an exact critically damped spring from position [start] with velocity [velocity]
+     * (in units/second) toward [target] at elapsed time [elapsedSeconds].
+     *
+     * Produces true momentum-preserving deceleration with zero overshoot and zero external deps.
+     */
+    fun evalCriticallyDampedSpring(
+        start: Float,
+        target: Float,
+        velocity: Float,
+        elapsedSeconds: Float,
+        omega: Float = 14.5f,
+    ): Float {
+        if (elapsedSeconds <= 0f) return start
+        val d = start - target
+        val decay = exp(-omega * elapsedSeconds)
+        return target + (d + (velocity + omega * d) * elapsedSeconds) * decay
+    }
+
+    /**
      * Projects a canonical point `(u, v)` onto screen space using the half-cylinder + perspective model.
      */
     fun projectToScreen(
@@ -409,13 +470,13 @@ object PageCurlGeometry {
      * - `u <= 0` → `0f` (flat page, no shading)
      * - `u == uCrest` → `1f` (peak of cylinder bend)
      */
-    fun buildFrontMesh(state: CurlState): CurlMesh? {
+    fun buildFrontMesh(state: CurlState, buffer: CurlMeshBuffer? = null): CurlMesh? {
         val uStart = state.uMin
         val uStop = min(state.uCrest, state.uMax)
         if (uStop - uStart <= EPSILON) return null
 
         val uStops = buildUStops(state, uStart, uStop, isFront = true)
-        return buildStripMesh(state, uStops) { u ->
+        return buildStripMesh(state, uStops, buffer) { u ->
             if (state.uCrest <= EPSILON || u <= 0f) {
                 0f
             } else {
@@ -432,13 +493,13 @@ object PageCurlGeometry {
      * - `u == uEnd` → `0.5f` (transition from cylinder curve to flat backside)
      * - `u > uEnd` → `0.5f..1f` (flat upside-down backside flap)
      */
-    fun buildBackMesh(state: CurlState): CurlMesh? {
+    fun buildBackMesh(state: CurlState, buffer: CurlMeshBuffer? = null): CurlMesh? {
         val uStart = max(state.uCrest, state.uMin)
         val uStop = state.uMax
         if (uStop - uStart <= EPSILON) return null
 
         val uStops = buildUStops(state, uStart, uStop, isFront = false)
-        return buildStripMesh(state, uStops) { u ->
+        return buildStripMesh(state, uStops, buffer) { u ->
             val cylinderSpan = state.uEnd - state.uCrest
             when {
                 cylinderSpan > EPSILON && u <= state.uEnd -> {
@@ -453,29 +514,42 @@ object PageCurlGeometry {
     }
 
     /**
-     * Builds a soft cast-shadow ribbon extending from the lifted cylinder crest / back edge onto
-     * the exposed `under` page.
+     * Builds a soft cast-shadow ribbon extending from the cylinder crest onto the exposed `under`
+     * page with uniform flat-plane projection (no asymmetric shear seam).
      */
-    fun buildUnderShadowMesh(state: CurlState): CurlMesh? {
-        val shadowWidth = max(state.radius * 2.1f, state.canonicalWidth * 0.06f) *
-            sin(PI_F * state.progress).coerceAtLeast(0.15f)
+    fun buildUnderShadowMesh(state: CurlState, buffer: CurlMeshBuffer? = null): CurlMesh? {
+        val bell = sin(PI_F * state.progress).coerceIn(0f, 1f)
+        if (bell <= 0.01f) return null
+        val shadowWidth = max(state.radius * 2.2f, state.canonicalWidth * 0.055f) * bell
         if (shadowWidth <= 1f) return null
 
-        val shadowUStart = state.uCrest
-        val shadowUEnd = min(state.uMax + shadowWidth * 0.2f, state.uCrest + shadowWidth)
-        if (shadowUEnd - shadowUStart <= EPSILON) return null
+        val uAnchorStart = state.uCrest
+        val uAnchorEnd = min(state.uMax + shadowWidth * 0.15f, state.uCrest + shadowWidth)
+        if (uAnchorEnd - uAnchorStart <= EPSILON) return null
 
-        val uStops = FloatArray(6) { i ->
-            val f = i / 5f
-            shadowUStart + (shadowUEnd - shadowUStart) * f
-        }
-
-        val cols = uStops.size
+        // Base span along the flat page: from the projected crest (u' = radius) outward along +n.
+        val flatStart = state.radius
+        val uSpan = uAnchorEnd - uAnchorStart
+        val cols = SHADOW_U_COUNT
         val rows = 2
-        val verts = FloatArray(cols * rows * 2)
-        val texs = FloatArray(cols * rows * 2)
-        val shade = FloatArray(cols * rows * 2)
-        val indices = ShortArray((cols - 1) * (rows - 1) * 6)
+        val maxVerts = cols * rows
+        val maxIndices = (cols - 1) * (rows - 1) * 6
+        val verts: FloatArray
+        val texs: FloatArray
+        val shade: FloatArray
+        val indices: ShortArray
+        if (buffer != null) {
+            buffer.ensureCapacity(maxVerts, maxIndices)
+            verts = buffer.verts
+            texs = buffer.texs
+            shade = buffer.shadeCoords
+            indices = buffer.indices
+        } else {
+            verts = FloatArray(maxVerts * 2)
+            texs = FloatArray(maxVerts * 2)
+            shade = FloatArray(maxVerts * 2)
+            indices = ShortArray(maxIndices)
+        }
 
         val w = state.canonicalWidth
         val h = state.canonicalHeight
@@ -486,23 +560,23 @@ object PageCurlGeometry {
 
         var validCols = 0
         for (i in 0 until cols) {
-            val u = uStops[i]
-            // Shadow starts right along the flat projection of the cylinder crest and extends into the peeled area
-            val uRef = min(u, state.uMax)
+            val f = i.toFloat() / (cols - 1)
+            val uSample = uAnchorStart + uSpan * f
+            val uRef = min(uSample, state.uMax)
             val ox = state.foldX + uRef * state.nx
             val oy = state.foldY + uRef * state.ny
             val interval = intersectLineWithRect(ox, oy, state.tx, state.ty, w, h) ?: continue
             val vMin = interval[0]
             val vMax = interval[1]
-            val uNorm = ((u - shadowUStart) / (shadowUEnd - shadowUStart)).coerceIn(0f, 1f)
-            // Cast shadow sits flat on the under page (z = 0), aligned to the crest's projected offset.
-            val uFlat = state.radius + (u - shadowUStart)
+            // Smoothly blend elevation scale from crestScale (at the lip) down to 1.0 (flat under page).
+            val scale = crestScale + (1f - crestScale) * f
+            val uFlat = flatStart + uSpan * f
             for (j in 0 until rows) {
                 val v = if (j == 0) vMin else vMax
                 val px = state.foldX + uFlat * state.nx + v * state.tx
                 val py = state.foldY + uFlat * state.ny + v * state.ty
-                val cx = if (i == 0) halfW + (px - halfW) * crestScale else px
-                val cy = if (i == 0) halfH + (py - halfH) * crestScale else py
+                val cx = halfW + (px - halfW) * scale
+                val cy = halfH + (py - halfH) * scale
                 val sx = fromCanonicalX(state.mode, state.viewWidth, cx, cy)
                 val sy = fromCanonicalY(state.mode, cx, cy)
                 val vi = (validCols * rows + j) * 2
@@ -510,7 +584,7 @@ object PageCurlGeometry {
                 verts[vi + 1] = sy
                 texs[vi] = sx
                 texs[vi + 1] = sy
-                shade[vi] = uNorm
+                shade[vi] = f
                 shade[vi + 1] = 0f
             }
             validCols++
@@ -518,12 +592,88 @@ object PageCurlGeometry {
 
         if (validCols < 2) return null
         val indexCount = fillGridIndices(validCols, rows, indices)
-        return CurlMesh(
+        return buffer?.toMesh(validCols * rows, indexCount) ?: CurlMesh(
             verts = verts,
             texs = texs,
             shadeCoords = shade,
             indices = indices,
             vertCount = validCols * rows,
+            indexCount = indexCount,
+        )
+    }
+
+    /**
+     * Builds a subtle ambient drop shadow cast by the curled-over flat backside flap onto the
+     * underlying flat front page/under page region to the spine side of the leading edge.
+     */
+    fun buildFlapShadowMesh(state: CurlState, buffer: CurlMeshBuffer? = null): CurlMesh? {
+        if (state.uMax <= state.uEnd + 1f) return null
+        val bell = sin(PI_F * state.progress).coerceIn(0f, 1f)
+        if (bell <= 0.05f) return null
+        val shadowWidth = max(state.radius * 1.1f, state.canonicalWidth * 0.035f) * bell
+        if (shadowWidth <= 1f) return null
+
+        val w = state.canonicalWidth
+        val h = state.canonicalHeight
+        // Sample slightly inside uMax so tilted corner peels never miss due to float rounding and
+        // project a full-width shadow ribbon from the leading flat flap edge toward the spine (-n).
+        val flapSpan = state.uMax - state.uEnd
+        val uSample = state.uEnd + flapSpan * 0.85f
+        val oxEdge = state.foldX + uSample * state.nx
+        val oyEdge = state.foldY + uSample * state.ny
+        val interval = intersectLineWithRect(oxEdge, oyEdge, state.tx, state.ty, w, h) ?: return null
+        val vMin = interval[0]
+        val vMax = interval[1]
+        if (vMax - vMin <= 1f) return null
+
+        val edgeUPrime = -(uSample - state.uEnd)
+        val cols = FLAP_SHADOW_U_COUNT
+        val rows = 2
+        val maxVerts = cols * rows
+        val maxIndices = (cols - 1) * (rows - 1) * 6
+        val verts: FloatArray
+        val texs: FloatArray
+        val shade: FloatArray
+        val indices: ShortArray
+        if (buffer != null) {
+            buffer.ensureCapacity(maxVerts, maxIndices)
+            verts = buffer.verts
+            texs = buffer.texs
+            shade = buffer.shadeCoords
+            indices = buffer.indices
+        } else {
+            verts = FloatArray(maxVerts * 2)
+            texs = FloatArray(maxVerts * 2)
+            shade = FloatArray(maxVerts * 2)
+            indices = ShortArray(maxIndices)
+        }
+
+        for (i in 0 until cols) {
+            val f = i.toFloat() / (cols - 1)
+            val uPrime = edgeUPrime - shadowWidth * f
+            for (j in 0 until rows) {
+                val v = if (j == 0) vMin else vMax
+                val cx = state.foldX + uPrime * state.nx + v * state.tx
+                val cy = state.foldY + uPrime * state.ny + v * state.ty
+                val sx = fromCanonicalX(state.mode, state.viewWidth, cx, cy)
+                val sy = fromCanonicalY(state.mode, cx, cy)
+                val vi = (i * rows + j) * 2
+                verts[vi] = sx
+                verts[vi + 1] = sy
+                texs[vi] = sx
+                texs[vi + 1] = sy
+                shade[vi] = f
+                shade[vi + 1] = 0f
+            }
+        }
+
+        val indexCount = fillGridIndices(cols, rows, indices)
+        return buffer?.toMesh(cols * rows, indexCount) ?: CurlMesh(
+            verts = verts,
+            texs = texs,
+            shadeCoords = shade,
+            indices = indices,
+            vertCount = cols * rows,
             indexCount = indexCount,
         )
     }
@@ -647,6 +797,7 @@ object PageCurlGeometry {
     private fun buildStripMesh(
         state: CurlState,
         uStops: FloatArray,
+        buffer: CurlMeshBuffer? = null,
         shadeMapper: (Float) -> Float,
     ): CurlMesh? {
         if (uStops.size < 2) return null
@@ -655,11 +806,25 @@ object PageCurlGeometry {
         val h = state.canonicalHeight
         val cols = uStops.size
         val rows = MAX_TANGENT_SEGMENTS + 1
+        val maxVerts = cols * rows
+        val maxIndices = (cols - 1) * (rows - 1) * 6
 
-        val verts = FloatArray(cols * rows * 2)
-        val texs = FloatArray(cols * rows * 2)
-        val shade = FloatArray(cols * rows * 2)
-        val indices = ShortArray((cols - 1) * (rows - 1) * 6)
+        val verts: FloatArray
+        val texs: FloatArray
+        val shade: FloatArray
+        val indices: ShortArray
+        if (buffer != null) {
+            buffer.ensureCapacity(maxVerts, maxIndices)
+            verts = buffer.verts
+            texs = buffer.texs
+            shade = buffer.shadeCoords
+            indices = buffer.indices
+        } else {
+            verts = FloatArray(maxVerts * 2)
+            texs = FloatArray(maxVerts * 2)
+            shade = FloatArray(maxVerts * 2)
+            indices = ShortArray(maxIndices)
+        }
 
         var validCols = 0
         for (i in 0 until cols) {
@@ -697,7 +862,7 @@ object PageCurlGeometry {
 
         if (validCols < 2) return null
         val indexCount = fillGridIndices(validCols, rows, indices)
-        return CurlMesh(
+        return buffer?.toMesh(validCols * rows, indexCount) ?: CurlMesh(
             verts = verts,
             texs = texs,
             shadeCoords = shade,

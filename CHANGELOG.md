@@ -10,6 +10,41 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - `Fixed` - for any bug fixes.
 - `Other` - for technical stuff.
 
+## [v0.5.1] - 2026-12-24
+### Fixed
+- **Page curl: removed black page / black slab during page turns.** Disabled hardware bitmaps on
+  `SubsamplingScaleImageView` and Coil while **Page curl** is active (software `Canvas` snapshots
+  cannot draw `Bitmap.Config.HARDWARE`, which caused blank/black pages), refreshed the adapter when
+  toggling into or out of **Page curl**, and read the page's actual `ColorDrawable` background
+  instead of filling `Automatic` theme snapshots with black.
+- **Page curl: dark backside tint on white manga pages.** Replaced the theme-only dark charcoal
+  backside tint with a pre-composited `backBitmap` tinted from a 5×5 luminance sample of each page,
+  giving white manga pages crisp warm-cream paper bleed-through (`#F8F5EE`) even under the black
+  reader theme, while also eliminating `texs = null` `Canvas.drawVertices` driver glitches.
+- **Page curl: sheared shadow seam and 1-frame blink on 90/120 Hz screens.** Fixed the asymmetric
+  perspective distortion in `buildUnderShadowMesh`, added a soft drop shadow under the curled-over
+  backside flap (`buildFlapShadowMesh`), fixed corner float rounding on diagonal flap shadows, and
+  switched to a two-frame post-switch hide guard (`pager.postOnAnimation` → `curlView.postOnAnimation`).
+- **Page curl: drag twist, zoom-pan conflicts, and init reload race.** Kept middle-third drags
+  nearly flat like a paperback edge, clamped corner tilts cleanly, canceled `isPotentialDrag` when
+  a zoomed page can pan, cleared `pendingHideRunnable` on `ACTION_DOWN`, initialized
+  `pageTurnAnimation` synchronously in `ViewerConfig.init`, canceled active curls on direct
+  `moveToPage` jumps, and guarded `pager.width/height > 0` in `tapListener`.
+
+### Improved
+- **Velocity-seeded critically damped spring settling.** Replaced fixed ease-out settling with an
+  exact closed-form critically damped spring (`evalCriticallyDampedSpring`) seeded from
+  `VelocityTracker` fling velocity, tuned commit threshold (`0.30f`) and flick multiplier (`1.8f`),
+  and increased cylinder/tangent mesh smoothness (`16×12`).
+- **Zero per-frame mesh allocation.** Added reusable `CurlMeshBuffer` instances for front, back,
+  under-shadow, and flap-shadow meshes to eliminate GC churn during 60/120 Hz curls.
+- **Subtle haptic feedback.** Triggers `HapticFeedbackConstants.CLOCK_TICK` once when dragging past
+  the commit threshold.
+
+### Other
+- Expanded `PageCurlGeometryTest` to 11 unit tests covering flap/under shadow meshes, critically
+  damped spring physics, and `CurlMeshBuffer` array reuse.
+
 ## [v0.5.0] - 2026-12-24
 ### Added
 - **3D page curl animation (Google Play Books style).** A new realistic, Canvas-based page-turning
