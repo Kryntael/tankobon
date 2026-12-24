@@ -199,8 +199,13 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         }
 
         var lastPageCurlEnabled = config.pageTurnAnimation == ReaderPreferences.PageTurnAnimation.PAGE_CURL
+        pager.isPagingDragEnabled = !lastPageCurlEnabled
         config.pageTurnAnimationChangedListener = { mode ->
             val pageCurlEnabled = mode == ReaderPreferences.PageTurnAnimation.PAGE_CURL
+            pager.isPagingDragEnabled = !pageCurlEnabled
+            if (pageCurlEnabled) {
+                pager.setCurrentItem(pager.currentItem, false)
+            }
             if (!pageCurlEnabled && curlController.isActive) {
                 curlController.destroy()
                 isCurlIdle = true

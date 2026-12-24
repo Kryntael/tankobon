@@ -131,10 +131,10 @@ object PageCurlGeometry {
     private const val PI_F = PI.toFloat()
     private const val HALF_PI_F = (PI / 2.0).toFloat()
     private const val CAMERA_DISTANCE_MULTIPLIER = 3.0f
-    private const val MAX_RADIUS_FRACTION = 0.135f
-    private const val MAX_CYLINDER_SEGMENTS = 16
+    private const val MAX_RADIUS_FRACTION = 0.088f
+    private const val MAX_CYLINDER_SEGMENTS = 24
     private const val MAX_FLAT_SEGMENTS = 2
-    private const val MAX_TANGENT_SEGMENTS = 12
+    private const val MAX_TANGENT_SEGMENTS = 16
     private val SHADOW_U_COUNT = 6
     private val FLAP_SHADOW_U_COUNT = 40
 
@@ -348,7 +348,7 @@ object PageCurlGeometry {
         val tx = w * (1f - 2f * t)
         val anchorY = if (useBottomCorner) h else 0f
         // Subtle vertical lift that peaks early-to-mid turn and returns cleanly to anchorY at t=1.
-        val lift = sin(PI_F * t) * h * 0.14f
+        val lift = sin(PI_F * t) * h * 0.11f
         val ty = if (useBottomCorner) anchorY - lift else anchorY + lift
         return CurlPoint(tx, ty)
     }
@@ -364,7 +364,7 @@ object PageCurlGeometry {
         target: Float,
         velocity: Float,
         elapsedSeconds: Float,
-        omega: Float = 14.5f,
+        omega: Float = 11.5f,
     ): Float {
         if (elapsedSeconds <= 0f) return start
         val d = start - target

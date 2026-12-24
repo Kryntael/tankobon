@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="splash">#F7EFE1</color>
+    <color name="splash">#FDF9F4</color>
 
     <color name="accent_blue">#0058A0</color>
-    <color name="icon_background">#F7EFE1</color>
+    <color name="icon_background">#FDF9F4</color>
 </resources>

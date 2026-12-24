@@ -37,8 +37,8 @@ class PageCurlController(
     private val onIdleChanged: (Boolean) -> Unit,
 ) {
     private val touchSlop = ViewConfiguration.get(pager.context).scaledTouchSlop
-    private val minFlingVelocity = ViewConfiguration.get(pager.context).scaledMinimumFlingVelocity * 1.8f
-    private val tapInterpolator = PathInterpolator(0.32f, 0.0f, 0.22f, 1.0f)
+    private val minFlingVelocity = ViewConfiguration.get(pager.context).scaledMinimumFlingVelocity * 1.6f
+    private val tapInterpolator = PathInterpolator(0.38f, 0.0f, 0.18f, 1.0f)
     private val linearInterpolator = LinearInterpolator()
 
     private var velocityTracker: VelocityTracker? = null
@@ -421,7 +421,7 @@ class PageCurlController(
         // Forward velocity decreases canonical X (w → -w) at 2× drag scale.
         val canonicalVelX = (-forwardVelocityPxPerSec * 2f).coerceIn(-dims.w * 5f, dims.w * 5f)
         val remainingFraction = (abs(endCanonX - startX) / (2f * dims.w)).coerceIn(0.2f, 1f)
-        val durationMs = (SETTLE_SPRING_DURATION_MS * remainingFraction).toLong().coerceIn(160L, 380L)
+        val durationMs = (SETTLE_SPRING_DURATION_MS * remainingFraction).toLong().coerceIn(220L, 480L)
         val durationSec = durationMs / 1000f
 
         animator?.cancel()
@@ -562,9 +562,11 @@ class PageCurlController(
         val frontView = if (forward) currentView else targetView
         val underView = if (forward) targetView else currentView
 
-        renderViewToBitmap(frontView, frontBmp, resolvePageBackgroundColor(frontView))
-        renderViewToBitmap(underView, underBmp, resolvePageBackgroundColor(underView))
-        curlView.prepareBackBuffer()
+        val frontBgColor = resolvePageBackgroundColor(frontView)
+        val underBgColor = resolvePageBackgroundColor(underView)
+        renderViewToBitmap(frontView, frontBmp, frontBgColor)
+        renderViewToBitmap(underView, underBmp, underBgColor)
+        curlView.prepareBackBuffer(frontBgColor)
         return true
     }
 
@@ -670,9 +672,9 @@ class PageCurlController(
     }
 
     companion object {
-        private const val TAP_ANIMATION_DURATION_MS = 420L
-        private const val SETTLE_SPRING_DURATION_MS = 460L
+        private const val TAP_ANIMATION_DURATION_MS = 520L
+        private const val SETTLE_SPRING_DURATION_MS = 520L
         private const val COMMIT_PROGRESS_THRESHOLD = 0.30f
-        private const val HANDOFF_FRAMES = 3
+        private const val HANDOFF_FRAMES = 4
     }
 }

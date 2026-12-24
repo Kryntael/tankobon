@@ -286,7 +286,7 @@ class PageCurlGeometryTest {
         val early = PageCurlGeometry.evalCriticallyDampedSpring(start, target, velocity, elapsedSeconds = 0.016f)
         (early < start) shouldBe true
 
-        val settled = PageCurlGeometry.evalCriticallyDampedSpring(start, target, velocity, elapsedSeconds = 0.5f)
+        val settled = PageCurlGeometry.evalCriticallyDampedSpring(start, target, velocity, elapsedSeconds = 0.6f)
         settled shouldBe (target plusOrMinus 15f)
     }
 

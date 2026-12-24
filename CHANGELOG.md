@@ -10,6 +10,25 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - `Fixed` - for any bug fixes.
 - `Other` - for technical stuff.
 
+## [v0.5.3] - 2026-12-24
+### Fixed
+- **Page curl: eliminated dark gray backside slab on white manga pages.**
+  - Detected the actual rendered page `contentRect` inside letterbox bars so luminance sampling ignores pure-black letterbox bars and heavy ink panels (uses the 80th-percentile brightness inside the page content), keeping white manga pages crisp warm ivory (`#F8F4EB`) with subtle mirrored ink bleed-through even in the Black reader theme.
+  - Masked empty letterbox margins out of the `front`/`back` buffers and clipped curl meshes & shadows along the non-curl axis so no grey cylinder or shadow ever spills into top/bottom letterbox bars.
+- **Page curl: prevented `ViewPager` edge peeking / flicker underneath the curl.** Added `isPagingDragEnabled` on `Pager` and disabled `DirectionalViewPager` drag scrolling while **Page curl** is active (also snapping scroll position on toggle), keeping single-finger drags, taps, long-taps, and pinch-zoom completely conflict-free.
+- **Page curl: pre-uploaded GPU textures.** Called `prepareToDraw()` on `front`, `back`, and `under` buffers inside `prepareBackBuffer()` and increased post-turn handoff hold to 4 frames.
+
+### Improved
+- **More natural, human-paced page turns.**
+  - Refined the cylinder radius (`0.135f` → `0.088f`) so pages flex like real thin tankobon paper instead of a thick tube, and raised mesh resolution to `24×16`.
+  - Softened tap-turn easing (`PathInterpolator(0.38f, 0.0f, 0.18f, 1.0f)`, `520 ms`), gentle thumb-lift arc, and critically damped spring deceleration (`omega = 11.5f`, `220–480 ms`).
+
+### Added
+- **Selectable app icon in Settings → Appearance → App icon.** Choose between **Original** (classic sumi-ink **本**) and **Gold** (metallic gold-leaf **本** with concentric double-line gold border on deep matte charcoal-black paper, including a matching Android 13+ monochrome icon).
+
+### Removed
+- **Removed the `v0.5.2` washi + hanko seal logo** and restored the original `v0.5.1` logo as the default icon and splash emblem (`#FDF9F4`).
+
 ## [v0.5.2] - 2026-12-24
 ### Added
 - **Four new app themes (Light & Dark + AMOLED compatible):**

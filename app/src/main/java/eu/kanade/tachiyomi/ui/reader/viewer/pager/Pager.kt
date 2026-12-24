@@ -66,10 +66,17 @@ open class Pager(
     }
 
     /**
+     * Whether the pager handles drag scrolling directly. Disabled while `PAGE_CURL` is active so
+     * `DirectionalViewPager` never scrolls underneath the 3D curl overlay.
+     */
+    var isPagingDragEnabled = true
+
+    /**
      * Whether the given [ev] should be intercepted. Only used to prevent crashes when child
      * views manipulate [requestDisallowInterceptTouchEvent].
      */
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (!isPagingDragEnabled) return false
         return try {
             super.onInterceptTouchEvent(ev)
         } catch (e: IllegalArgumentException) {
@@ -82,6 +89,7 @@ open class Pager(
      * [requestDisallowInterceptTouchEvent].
      */
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (!isPagingDragEnabled) return false
         return try {
             super.onTouchEvent(ev)
         } catch (e: NullPointerException) {

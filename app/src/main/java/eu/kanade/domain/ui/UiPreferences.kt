@@ -1,5 +1,6 @@
 package eu.kanade.domain.ui
 
+import eu.kanade.domain.ui.model.AppIcon
 import eu.kanade.domain.ui.model.AppTheme
 import eu.kanade.domain.ui.model.TabletUiMode
 import eu.kanade.domain.ui.model.ThemeMode
@@ -26,6 +27,8 @@ class UiPreferences(
             AppTheme.DEFAULT
         },
     )
+
+    val appIcon: Preference<AppIcon> = preferenceStore.getEnum("pref_app_icon", AppIcon.ORIGINAL)
 
     val themeDarkAmoled: Preference<Boolean> = preferenceStore.getBoolean("pref_theme_dark_amoled_key", false)
 

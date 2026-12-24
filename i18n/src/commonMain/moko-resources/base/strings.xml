@@ -248,6 +248,10 @@
 
     <string name="pref_manage_notifications">Manage notifications</string>
     <string name="pref_app_language">App language</string>
+    <string name="pref_app_icon">App icon</string>
+    <string name="app_icon_original">Original</string>
+    <string name="app_icon_gold">Gold</string>
+    <string name="app_icon_changed">App icon updated. Your launcher may take a moment to refresh.</string>
 
     <string name="pref_category_security">Security and privacy</string>
     <string name="pref_security">Security</string>
