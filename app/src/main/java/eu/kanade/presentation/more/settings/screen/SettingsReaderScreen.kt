@@ -54,9 +54,16 @@ object SettingsReaderScreen : SearchableSettings {
                 title = stringResource(MR.strings.pref_show_navigation_mode),
                 subtitle = stringResource(MR.strings.pref_show_navigation_mode_summary),
             ),
-            Preference.PreferenceItem.SwitchPreference(
-                preference = readerPref.pageTransitions,
-                title = stringResource(MR.strings.pref_page_transitions),
+            Preference.PreferenceItem.ListPreference(
+                preference = readerPref.pageTurnAnimation,
+                entries = ReaderPreferences.PageTurnAnimation.entries.associateWith {
+                    stringResource(it.titleRes)
+                },
+                title = stringResource(MR.strings.pref_page_turn_animation),
+                onValueChanged = { mode ->
+                    readerPref.pageTransitions.set(mode != ReaderPreferences.PageTurnAnimation.NONE)
+                    true
+                },
             ),
             getDisplayGroup(readerPreferences = readerPref),
             getEInkGroup(readerPreferences = readerPref),

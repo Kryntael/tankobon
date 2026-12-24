@@ -10,6 +10,34 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - `Fixed` - for any bug fixes.
 - `Other` - for technical stuff.
 
+## [v0.5.0] - 2026-12-24
+### Added
+- **3D page curl animation (Google Play Books style).** A new realistic, Canvas-based page-turning
+  animation is now available across all paged reading modes — **Right-to-Left (manga)**,
+  **Left-to-Right**, and **Vertical pager**. Features include curved cylinder wrap with subtle
+  perspective flare, live finger tracking with velocity-based commit/cancel settling, corner-lifted
+  tap/key animations (`380ms`), soft cast shadow onto the next page, crease shading, specular
+  highlight, and mirrored backside bleed-through with theme-adaptive paper tint (white, gray, and
+  dark/black). Uses hardware-accelerated `Canvas.drawVertices` on Android 9+ (API 28+) with a
+  polygon-clipped reflection fallback on Android 8.0–8.1 (API 26–27).
+- **Page turn animation selector.** Choose between **None**, **Slide**, and **Page curl** in both
+  the in-reader settings sheet and **Settings → Reader**. Existing users keep their previous
+  setting automatically (`Slide` if transitions were enabled, `None` if disabled).
+
+### Changed
+- **Paged viewer gesture handling & pan coexistence.** Single-page taps, volume keys, D-pad, and
+  Page Up/Down now trigger the animated page curl when **Page curl** is selected. Multi-touch
+  pinch-to-zoom, long-tap actions, tap zones, and zoomed-in image panning (including vertical
+  panning and `PhotoView` animated GIFs) are preserved without triggering accidental curls.
+- **Reader theme & color filter integration.** The curl overlay sits inside the same container as
+  the pager, so grayscale and inverted-color filters apply automatically and backside paper tint
+  updates live when switching reader themes.
+
+### Other
+- Added JVM unit tests (`PageCurlGeometryTest`) covering canonical coordinate transforms, spine
+  constraints, cylinder seam continuity, mesh/UV bounds, R2L/vertical orientations, and the
+  fallback polygon-clip reflection math.
+
 ## [v0.4.0] - 2026-07-20
 ### Added
 - **Shelve a volume to free up space.** Finished a volume and want the storage back without losing

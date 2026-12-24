@@ -181,25 +181,44 @@ open class ReaderPageImageView @JvmOverloads constructor(
     /**
      * Check if the image can be panned to the left
      */
-    fun canPanLeft(): Boolean = canPan { it.left }
+    fun canPanLeft(): Boolean = canPan(direction = -1, horizontal = true) { it.left }
 
     /**
      * Check if the image can be panned to the right
      */
-    fun canPanRight(): Boolean = canPan { it.right }
+    fun canPanRight(): Boolean = canPan(direction = 1, horizontal = true) { it.right }
+
+    /**
+     * Check if the image can be panned upward
+     */
+    fun canPanUp(): Boolean = canPan(direction = -1, horizontal = false) { it.top }
+
+    /**
+     * Check if the image can be panned downward
+     */
+    fun canPanDown(): Boolean = canPan(direction = 1, horizontal = false) { it.bottom }
 
     /**
      * Check whether the image can be panned.
      * @param fn a function that returns the direction to check for
      */
-    private fun canPan(fn: (RectF) -> Float): Boolean {
-        (pageView as? SubsamplingScaleImageView)?.let { view ->
-            RectF().let {
-                view.getPanRemaining(it)
-                return fn(it) > 1
+    private fun canPan(direction: Int, horizontal: Boolean, fn: (RectF) -> Float): Boolean {
+        return when (val view = pageView) {
+            is SubsamplingScaleImageView -> {
+                RectF().let {
+                    view.getPanRemaining(it)
+                    fn(it) > 1
+                }
             }
+            is PhotoView -> {
+                if (horizontal) {
+                    view.canScrollHorizontally(direction)
+                } else {
+                    view.canScrollVertically(direction)
+                }
+            }
+            else -> false
         }
-        return false
     }
 
     /**

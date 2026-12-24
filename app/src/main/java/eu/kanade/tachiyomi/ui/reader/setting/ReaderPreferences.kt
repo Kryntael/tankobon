@@ -17,6 +17,11 @@ class ReaderPreferences(
 
     val pageTransitions: Preference<Boolean> = preferenceStore.getBoolean("pref_enable_transitions_key", true)
 
+    val pageTurnAnimation: Preference<PageTurnAnimation> = preferenceStore.getEnum(
+        "pref_page_turn_animation",
+        if (pageTransitions.get()) PageTurnAnimation.SLIDE else PageTurnAnimation.NONE,
+    )
+
     val flashOnPageChange: Preference<Boolean> = preferenceStore.getBoolean("pref_reader_flash", false)
 
     val flashDurationMillis: Preference<Int> = preferenceStore.getInt("pref_reader_flash_duration", MILLI_CONVERSION)
@@ -191,6 +196,12 @@ class ReaderPreferences(
     )
 
     // endregion
+
+    enum class PageTurnAnimation(val titleRes: StringResource) {
+        NONE(MR.strings.page_turn_animation_none),
+        SLIDE(MR.strings.page_turn_animation_slide),
+        PAGE_CURL(MR.strings.page_turn_animation_curl),
+    }
 
     enum class FlashColor {
         BLACK,

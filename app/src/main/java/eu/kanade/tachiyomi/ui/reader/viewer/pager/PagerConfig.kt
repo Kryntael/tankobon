@@ -33,6 +33,10 @@ class PagerConfig(
 
     var dualPageSplitChangedListener: ((Boolean) -> Unit)? = null
 
+    var themeChangedListener: ((Int) -> Unit)? = null
+
+    var pageTurnAnimationChangedListener: ((ReaderPreferences.PageTurnAnimation) -> Unit)? = null
+
     var imageScaleType = 1
         private set
 
@@ -55,7 +59,16 @@ class PagerConfig(
                     theme = it
                     automaticBackground = it == 3
                 },
-                { imagePropertyChangedListener?.invoke() },
+                {
+                    imagePropertyChangedListener?.invoke()
+                    themeChangedListener?.invoke(it)
+                },
+            )
+
+        readerPreferences.pageTurnAnimation
+            .register(
+                valueAssignment = {},
+                onChanged = { pageTurnAnimationChangedListener?.invoke(it) },
             )
 
         readerPreferences.imageScaleType

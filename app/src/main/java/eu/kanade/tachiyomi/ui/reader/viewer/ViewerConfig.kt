@@ -19,6 +19,7 @@ abstract class ViewerConfig(readerPreferences: ReaderPreferences, private val sc
     var tappingInverted = ReaderPreferences.TappingInvertMode.NONE
     var longTapEnabled = true
     var usePageTransitions = false
+    var pageTurnAnimation = ReaderPreferences.PageTurnAnimation.SLIDE
     var doubleTapAnimDuration = 500
     var volumeKeysEnabled = false
     var volumeKeysInverted = false
@@ -51,6 +52,12 @@ abstract class ViewerConfig(readerPreferences: ReaderPreferences, private val sc
 
         readerPreferences.pageTransitions
             .register({ usePageTransitions = it })
+
+        readerPreferences.pageTurnAnimation
+            .register({
+                pageTurnAnimation = it
+                usePageTransitions = it != ReaderPreferences.PageTurnAnimation.NONE
+            })
 
         readerPreferences.doubleTapAnimSpeed
             .register({ doubleTapAnimDuration = it })

@@ -102,10 +102,19 @@ internal fun ColumnScope.GeneralPage(screenModel: ReaderSettingsScreenModel) {
         pref = screenModel.preferences.alwaysShowChapterTransition,
     )
 
-    CheckboxItem(
-        label = stringResource(MR.strings.pref_page_transitions),
-        pref = screenModel.preferences.pageTransitions,
-    )
+    val pageTurnAnimation by screenModel.preferences.pageTurnAnimation.collectAsState()
+    SettingsChipRow(MR.strings.pref_page_turn_animation) {
+        ReaderPreferences.PageTurnAnimation.entries.map { mode ->
+            FilterChip(
+                selected = pageTurnAnimation == mode,
+                onClick = {
+                    screenModel.preferences.pageTurnAnimation.set(mode)
+                    screenModel.preferences.pageTransitions.set(mode != ReaderPreferences.PageTurnAnimation.NONE)
+                },
+                label = { Text(stringResource(mode.titleRes)) },
+            )
+        }
+    }
 
     CheckboxItem(
         label = stringResource(MR.strings.pref_flash_page),

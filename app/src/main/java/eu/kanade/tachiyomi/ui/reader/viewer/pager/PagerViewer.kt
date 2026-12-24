@@ -7,6 +7,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams
+import android.widget.FrameLayout
 import androidx.core.view.children
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
@@ -17,6 +18,7 @@ import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.model.ViewerVolumes
 import eu.kanade.tachiyomi.ui.reader.model.VolumeTransition
+import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
 import eu.kanade.tachiyomi.ui.reader.viewer.ViewerNavigation.NavigationRegion
 import kotlinx.coroutines.MainScope
@@ -49,6 +51,50 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
     private val adapter = PagerViewerAdapter(this)
 
     /**
+     * Overlay view rendering the 3D page curl transition when enabled.
+     */
+    private val curlView = PageCurlView(activity)
+
+    /**
+     * Controller managing drag gestures, physics, and tap animations for the 3D page curl.
+     */
+    private val curlController by lazy {
+        PageCurlController(
+            viewer = this,
+            pager = pager,
+            curlView = curlView,
+            adapter = adapter,
+            curlMode = getCurlMode(),
+            onIdleChanged = { curlIdle ->
+                isCurlIdle = curlIdle
+                isIdle = isPagerIdle && isCurlIdle
+            },
+        )
+    }
+
+    /**
+     * Root container hosting both [pager] and [curlView] so they share the same hardware layer
+     * color filters (grayscale / inverted colors) and coordinate touch interception cleanly.
+     */
+    private val container = object : FrameLayout(activity) {
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            if (config.pageTurnAnimation == ReaderPreferences.PageTurnAnimation.PAGE_CURL &&
+                curlController.onInterceptTouchEvent(ev)
+            ) {
+                return true
+            }
+            return super.onInterceptTouchEvent(ev)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (curlController.isActive) {
+                return curlController.onTouchEvent(event)
+            }
+            return super.onTouchEvent(event)
+        }
+    }
+
+    /**
      * Currently active item. It can be a chapter page or a chapter transition.
      */
     private var currentPage: Any? = null
@@ -59,9 +105,12 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
      */
     private var awaitingIdleViewerChapters: ViewerVolumes? = null
 
+    private var isPagerIdle = true
+    private var isCurlIdle = true
+
     /**
-     * Whether the view pager is currently in idle mode. It sets the awaiting chapters if setting
-     * this field to true.
+     * Whether both the view pager and page curl overlay are currently in idle mode. It sets the
+     * awaiting chapters when transitioning back to true.
      */
     private var isIdle = true
         set(value) {
@@ -86,7 +135,8 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         }
 
         override fun onPageScrollStateChanged(state: Int) {
-            isIdle = state == ViewPager.SCROLL_STATE_IDLE
+            isPagerIdle = state == ViewPager.SCROLL_STATE_IDLE
+            isIdle = isPagerIdle && isCurlIdle
         }
     }
 
@@ -98,6 +148,12 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         pager.id = R.id.reader_pager
         pager.adapter = adapter
         pager.addOnPageChangeListener(pagerListener)
+
+        container.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        container.addView(pager)
+        container.addView(curlView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        curlView.setReaderTheme(config.theme)
+
         pager.tapListener = { event ->
             val viewPosition = IntArray(2)
             pager.getLocationOnScreen(viewPosition)
@@ -136,6 +192,18 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             refreshAdapter()
         }
 
+        config.themeChangedListener = { theme ->
+            curlView.setReaderTheme(theme)
+        }
+
+        config.pageTurnAnimationChangedListener = { mode ->
+            if (mode != ReaderPreferences.PageTurnAnimation.PAGE_CURL && curlController.isActive) {
+                curlController.destroy()
+                isCurlIdle = true
+                isIdle = isPagerIdle && isCurlIdle
+            }
+        }
+
         config.navigationModeChangedListener = {
             val showOnStart = config.navigationOverlayOnStart || config.forceNavigationOverlay
             activity.binding.navigationOverlay.setNavigation(config.navigator, showOnStart)
@@ -144,6 +212,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
 
     override fun destroy() {
         super.destroy()
+        curlController.destroy()
         scope.cancel()
     }
 
@@ -153,10 +222,15 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
     abstract fun createPager(): Pager
 
     /**
+     * Returns the curl spine orientation matching this pager's reading direction.
+     */
+    open fun getCurlMode(): CurlMode = CurlMode.RIGHT_TO_LEFT
+
+    /**
      * Returns the view this viewer uses.
      */
     override fun getView(): View {
-        return pager
+        return container
     }
 
     /**
@@ -308,7 +382,8 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         val position = adapter.items.indexOf(page)
         if (position != -1) {
             val currentPosition = pager.currentItem
-            pager.setCurrentItem(position, true)
+            val smoothScroll = config.pageTurnAnimation == ReaderPreferences.PageTurnAnimation.SLIDE
+            pager.setCurrentItem(position, smoothScroll)
             // manually call onPageChange since ViewPager listener is not triggered in this case
             if (currentPosition == position) {
                 onPageChange(position)
@@ -341,7 +416,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             if (holder != null && config.navigateToPan && holder.canPanRight()) {
                 holder.panRight()
             } else {
-                pager.setCurrentItem(pager.currentItem + 1, config.usePageTransitions)
+                stepToItem(pager.currentItem + 1)
             }
         }
     }
@@ -355,9 +430,18 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             if (holder != null && config.navigateToPan && holder.canPanLeft()) {
                 holder.panLeft()
             } else {
-                pager.setCurrentItem(pager.currentItem - 1, config.usePageTransitions)
+                stepToItem(pager.currentItem - 1)
             }
         }
+    }
+
+    private fun stepToItem(targetItem: Int) {
+        if (config.pageTurnAnimation == ReaderPreferences.PageTurnAnimation.PAGE_CURL &&
+            curlController.animateTurnTo(targetItem)
+        ) {
+            return
+        }
+        pager.setCurrentItem(targetItem, config.usePageTransitions)
     }
 
     /**
@@ -379,6 +463,9 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
      * changed.
      */
     private fun refreshAdapter() {
+        curlController.destroy()
+        isCurlIdle = true
+        isIdle = isPagerIdle && isCurlIdle
         val currentItem = pager.currentItem
         adapter.refresh()
         pager.adapter = adapter

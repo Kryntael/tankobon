@@ -346,6 +346,10 @@
     <string name="pref_double_tap_zoom">Double tap to zoom</string>
     <string name="pref_cutout_short">Show content in cutout area</string>
     <string name="pref_page_transitions">Animate page transitions</string>
+    <string name="pref_page_turn_animation">Page turn animation</string>
+    <string name="page_turn_animation_none">None</string>
+    <string name="page_turn_animation_slide">Slide</string>
+    <string name="page_turn_animation_curl">Page curl</string>
     <string name="pref_flash_page">Flash on page change</string>
     <string name="pref_flash_page_summ">Reduces ghosting on e-ink displays</string>
     <string name="pref_flash_duration">Flash duration</string>
