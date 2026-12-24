@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to build and upload APKs to (e.g. v0.5.0)
+        description: Release tag to build and upload APKs to (e.g. v0.5.1)
         required: true
-        default: v0.5.0
+        default: v0.5.1
         type: string
 
 permissions:
@@ -34,6 +34,21 @@ jobs:
             echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Verify signing secrets are configured
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          ALIAS: ${{ secrets.ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -e
+          for name in SIGNING_KEY KEY_STORE_PASSWORD ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing required repository secret: $name (refusing to fall back to ephemeral debug keystore)."
+              exit 1
+            fi
+          done
+
       - name: Checkout tag
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -54,8 +69,31 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/android/sdk/ndk || true
           df -h
 
-      - name: Build release APKs
+      - name: Build signed release APKs
+        env:
+          MIHON_GITHUB_RELEASE: 'true'
+          storeFileBase64: ${{ secrets.SIGNING_KEY }}
+          storePassword: ${{ secrets.KEY_STORE_PASSWORD }}
+          keyAlias: ${{ secrets.ALIAS }}
+          keyPassword: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew assembleRelease --stacktrace
+
+      - name: Verify APK signatures
+        run: |
+          set -e
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)"
+          for apk in \
+            app/build/outputs/apk/release/app-universal-release.apk \
+            app/build/outputs/apk/release/app-arm64-v8a-release.apk \
+            app/build/outputs/apk/release/app-armeabi-v7a-release.apk; do
+            echo "=== $apk ==="
+            CERT_INFO="$("$APKSIGNER" verify --print-certs "$apk")"
+            echo "$CERT_INFO"
+            if echo "$CERT_INFO" | grep -q "CN=Android Debug"; then
+              echo "::error::$apk was signed with Android Debug keystore instead of the permanent release key!"
+              exit 1
+            fi
+          done
 
       - name: Upload APKs to GitHub Release
         env:
