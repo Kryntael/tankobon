@@ -18,6 +18,10 @@ enum class AppTheme(val titleRes: StringResource?) {
     YINYANG(MR.strings.theme_yinyang),
     YOTSUBA(MR.strings.theme_yotsuba),
     MONOCHROME(MR.strings.theme_monochrome),
+    WASHI(MR.strings.theme_washi),
+    MATCHA(MR.strings.theme_matcha),
+    SAKURA(MR.strings.theme_sakura),
+    AMBER_INK(MR.strings.theme_amberink),
 
     // Deprecated
     DARK_BLUE(null),

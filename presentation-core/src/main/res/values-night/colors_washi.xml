@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="washi_primary">#F28B80</color>
+    <color name="washi_onPrimary">#47110C</color>
+    <color name="washi_primaryContainer">#7D251C</color>
+    <color name="washi_onPrimaryContainer">#FFDAD5</color>
+    <color name="washi_inversePrimary">#B83227</color>
+    <color name="washi_secondary">#D9A773</color>
+    <color name="washi_onSecondary">#3E2610</color>
+    <color name="washi_secondaryContainer">#563A20</color>
+    <color name="washi_onSecondaryContainer">#FFDFC1</color>
+    <color name="washi_tertiary">#8FB59B</color>
+    <color name="washi_onTertiary">#143322</color>
+    <color name="washi_tertiaryContainer">#2E4D39</color>
+    <color name="washi_onTertiaryContainer">#CDE9D5</color>
+    <color name="washi_background">#181412</color>
+    <color name="washi_onBackground">#F0E6D6</color>
+    <color name="washi_surface">#181412</color>
+    <color name="washi_onSurface">#F0E6D6</color>
+    <color name="washi_surfaceVariant">#2B2420</color>
+    <color name="washi_onSurfaceVariant">#D8CBB8</color>
+    <color name="washi_surfaceTint">#F28B80</color>
+    <color name="washi_inverseSurface">#F0E6D6</color>
+    <color name="washi_inverseOnSurface">#2B2420</color>
+    <color name="washi_outline">#9C8E7D</color>
+    <color name="washi_outlineVariant">#4B4036</color>
+    <color name="washi_error">#FFB4AB</color>
+    <color name="washi_onError">#690005</color>
+    <color name="washi_errorContainer">#93000A</color>
+    <color name="washi_onErrorContainer">#FFDAD6</color>
+    <color name="washi_surfaceContainerLowest">#120F0D</color>
+    <color name="washi_surfaceContainerLow">#201A17</color>
+    <color name="washi_surfaceContainer">#26201C</color>
+    <color name="washi_surfaceContainerHigh">#312924</color>
+    <color name="washi_surfaceContainerHighest">#3C332D</color>
+</resources>

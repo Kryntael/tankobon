@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="amberink_primary">#8F511A</color>
+    <color name="amberink_onPrimary">#FFFFFF</color>
+    <color name="amberink_primaryContainer">#F9D9B8</color>
+    <color name="amberink_onPrimaryContainer">#311600</color>
+    <color name="amberink_inversePrimary">#E8B27A</color>
+    <color name="amberink_secondary">#6E5B3E</color>
+    <color name="amberink_onSecondary">#FFFFFF</color>
+    <color name="amberink_secondaryContainer">#EFE1C6</color>
+    <color name="amberink_onSecondaryContainer">#261C0A</color>
+    <color name="amberink_tertiary">#3B6268</color>
+    <color name="amberink_onTertiary">#FFFFFF</color>
+    <color name="amberink_tertiaryContainer">#C1E5EB</color>
+    <color name="amberink_onTertiaryContainer">#0A2226</color>
+    <color name="amberink_background">#F4ECD8</color>
+    <color name="amberink_onBackground">#2B2118</color>
+    <color name="amberink_surface">#F4ECD8</color>
+    <color name="amberink_onSurface">#2B2118</color>
+    <color name="amberink_surfaceVariant">#E7DBC0</color>
+    <color name="amberink_onSurfaceVariant">#524435</color>
+    <color name="amberink_surfaceTint">#8F511A</color>
+    <color name="amberink_inverseSurface">#3B3025</color>
+    <color name="amberink_inverseOnSurface">#F6EFE0</color>
+    <color name="amberink_outline">#80705B</color>
+    <color name="amberink_outlineVariant">#D4C6AA</color>
+    <color name="amberink_error">#BA1A1A</color>
+    <color name="amberink_onError">#FFFFFF</color>
+    <color name="amberink_errorContainer">#FFDAD6</color>
+    <color name="amberink_onErrorContainer">#410002</color>
+    <color name="amberink_surfaceContainerLowest">#FCF7EB</color>
+    <color name="amberink_surfaceContainerLow">#F0E6CF</color>
+    <color name="amberink_surfaceContainer">#EBE0C6</color>
+    <color name="amberink_surfaceContainerHigh">#E4D8BC</color>
+    <color name="amberink_surfaceContainerHighest">#DDD0B2</color>
+</resources>

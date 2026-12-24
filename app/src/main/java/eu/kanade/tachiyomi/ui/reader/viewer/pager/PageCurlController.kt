@@ -38,7 +38,7 @@ class PageCurlController(
 ) {
     private val touchSlop = ViewConfiguration.get(pager.context).scaledTouchSlop
     private val minFlingVelocity = ViewConfiguration.get(pager.context).scaledMinimumFlingVelocity * 1.8f
-    private val tapInterpolator = PathInterpolator(0.22f, 0.08f, 0.25f, 1.0f)
+    private val tapInterpolator = PathInterpolator(0.32f, 0.0f, 0.22f, 1.0f)
     private val linearInterpolator = LinearInterpolator()
 
     private var velocityTracker: VelocityTracker? = null
@@ -78,19 +78,24 @@ class PageCurlController(
         if (w <= 0 || h <= 0) return false
         if (newPosition < 0 || newPosition >= adapter.count) return false
 
-        // If a curl is already in flight (e.g., rapid taps), finish it immediately first.
+        // If a curl is already in flight (e.g., rapid taps), commit it without hiding the overlay
+        // first so there is no 1-frame flash between consecutive turns.
         if (animator?.isRunning == true || isDragging) {
-            finalizeInFlightImmediately()
+            finalizeInFlightImmediately(keepOverlay = true)
         }
         cancelPendingHide()
 
         val currentPosition = pager.currentItem
         if (newPosition == currentPosition || abs(newPosition - currentPosition) != 1) {
+            curlView.clearCurl()
+            onIdleChanged(true)
             return false
         }
 
         val forward = isForwardAdapterStep(currentPosition, newPosition)
         if (!prepareSnapshots(currentPosition, newPosition, forward)) {
+            curlView.clearCurl()
+            onIdleChanged(true)
             return false
         }
 
@@ -107,6 +112,27 @@ class PageCurlController(
         val startProgress = if (forward) 0f else 1f
         val endProgress = if (forward) 1f else 0f
         lastProgress = startProgress
+
+        // Render frame 0 synchronously so the overlay takes over immediately with zero startup hitch.
+        val initialPt = PageCurlGeometry.computeTapTouchPoint(
+            mode = curlMode,
+            viewW = w.toFloat(),
+            viewH = h.toFloat(),
+            progress = startProgress,
+            useBottomCorner = useBottomCorner,
+        )
+        lastTouchX = initialPt.x
+        lastTouchY = initialPt.y
+        curlView.updateCurl(
+            PageCurlGeometry.computeState(
+                mode = curlMode,
+                viewW = w.toFloat(),
+                viewH = h.toFloat(),
+                rawTx = initialPt.x,
+                rawTy = initialPt.y,
+                anchorY = anchorYCanonical,
+            ),
+        )
 
         animator = ValueAnimator.ofFloat(startProgress, endProgress).apply {
             duration = TAP_ANIMATION_DURATION_MS
@@ -455,23 +481,33 @@ class PageCurlController(
         resetGestureTracking()
     }
 
-    private fun finalizeInFlightImmediately() {
+    private fun finalizeInFlightImmediately(keepOverlay: Boolean = false) {
         val currentAnimator = animator
         animator = null
         val commit = currentAnimator != null && pendingCommit
         currentAnimator?.cancel()
         isDragging = false
-        finishTurn(commit = commit && targetPosition in 0 until adapter.count, immediateHide = true)
+        finishTurn(
+            commit = commit && targetPosition in 0 until adapter.count,
+            immediateHide = !keepOverlay,
+            keepOverlay = keepOverlay,
+        )
     }
 
-    private fun finishTurn(commit: Boolean, immediateHide: Boolean = false) {
+    private fun finishTurn(commit: Boolean, immediateHide: Boolean = false, keepOverlay: Boolean = false) {
         val finalTarget = targetPosition
+        val wasForward = turnDirectionForward
         startPosition = -1
         targetPosition = -1
         pendingCommit = false
 
         if (commit && finalTarget in 0 until adapter.count && pager.currentItem != finalTarget) {
             pager.setCurrentItem(finalTarget, false)
+        }
+
+        if (keepOverlay) {
+            curlView.showFinalPage(showUnder = if (commit) wasForward else !wasForward)
+            return
         }
 
         if (immediateHide) {
@@ -481,20 +517,25 @@ class PageCurlController(
             return
         }
 
-        // Wait two animation frames after ViewPager switches pages so 90Hz/120Hz displays finish
-        // laying out and compositing the new page before removing the overlay (eliminates 1-frame blink).
+        // Hold the flat completed destination page on screen for 3 animation frames so 90/120 Hz
+        // displays finish laying out and uploading ViewPager tiles underneath (zero flicker).
+        curlView.showFinalPage(showUnder = if (commit) wasForward else !wasForward)
         cancelPendingHide()
-        val hideTask = Runnable {
-            val finalHide = Runnable {
-                pendingHideRunnable = null
-                curlView.clearCurl()
-                onIdleChanged(true)
+        var framesRemaining = HANDOFF_FRAMES
+        val stepRunnable = object : Runnable {
+            override fun run() {
+                framesRemaining--
+                if (framesRemaining <= 0) {
+                    pendingHideRunnable = null
+                    curlView.clearCurl()
+                    onIdleChanged(true)
+                } else {
+                    curlView.postOnAnimation(this)
+                }
             }
-            pendingHideRunnable = finalHide
-            curlView.postOnAnimation(finalHide)
         }
-        pendingHideRunnable = hideTask
-        pager.postOnAnimation(hideTask)
+        pendingHideRunnable = stepRunnable
+        pager.postOnAnimation(stepRunnable)
     }
 
     private fun cancelPendingHide() {
@@ -556,6 +597,7 @@ class PageCurlController(
         return when (viewer.config.theme) {
             0 -> Color.WHITE
             2 -> Color.rgb(0x2A, 0x2A, 0x2A)
+            4 -> Color.rgb(0xF4, 0xEC, 0xD8) // Sepia
             else -> Color.BLACK
         }
     }
@@ -628,8 +670,9 @@ class PageCurlController(
     }
 
     companion object {
-        private const val TAP_ANIMATION_DURATION_MS = 360L
-        private const val SETTLE_SPRING_DURATION_MS = 380L
+        private const val TAP_ANIMATION_DURATION_MS = 420L
+        private const val SETTLE_SPRING_DURATION_MS = 460L
         private const val COMMIT_PROGRESS_THRESHOLD = 0.30f
+        private const val HANDOFF_FRAMES = 3
     }
 }

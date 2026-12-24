@@ -22,6 +22,7 @@ private val themes = listOf(
     MR.strings.black_background to 1,
     MR.strings.gray_background to 2,
     MR.strings.white_background to 0,
+    MR.strings.sepia_background to 4,
     MR.strings.automatic_background to 3,
 )
 

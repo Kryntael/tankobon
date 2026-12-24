@@ -10,6 +10,30 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - `Fixed` - for any bug fixes.
 - `Other` - for technical stuff.
 
+## [v0.5.2] - 2026-12-24
+### Added
+- **Four new app themes (Light & Dark + AMOLED compatible):**
+  - **Washi** — signature Tankobon theme inspired by warm Japanese rice paper, sumi ink, and vermilion hanko seals.
+  - **Matcha** — calm botanical sage and cream palette.
+  - **Sakura** — soft dusty rose blossom and warm plum palette.
+  - **Amber Ink** — classic sepia parchment and burnt-amber palette inspired by printed novels.
+- **Sepia reader background.** Added a warm **Sepia** (`#F4ECD8`) background option in reader settings with matching warm paper tinting during page curls.
+
+### Fixed
+- **Page curl: flickering and shimmer during transitions.**
+  - Upgraded page snapshot buffers to `ARGB_8888` (with automatic `RGB_565` fallback on OOM) to stop screentone shimmer and gradient banding.
+  - Refreshed `BitmapShader` instances inside `prepareBackBuffer()` on every turn so HWUI never samples stale cached textures across reused buffers.
+  - Disabled `ANTI_ALIAS_FLAG` on textured `drawVertices` passes to eliminate hairline triangle-seam flicker, and enabled `DITHER_FLAG` on all shadow/shading gradients.
+  - Removed the abrupt minimum alpha pop on `backShadePaint` and guarded shadow passes behind `shadowFade > 0.005f`.
+  - Held the flat destination page via `showFinalPage()` for 3 animation frames during `ViewPager` handoff, and preserved the overlay across rapid-tap turn chaining (`keepOverlay = true`) with synchronous frame-0 rendering.
+
+### Improved
+- **Smoother page-turn feel.** Tuned tap animation easing (`PathInterpolator(0.32f, 0.0f, 0.22f, 1.0f)`), tap duration (`420 ms`), and settle spring duration (`460 ms`).
+- **Upgraded Tankobon app logo & splash screen.** Refined the **本** brush-calligraphy emblem with deeper sumi ink (`#191513`), soft warm drop shadow, and a vermilion hanko seal with an open book mark over a warm *washi* adaptive background gradient. Aligned the splash screen background (`#F7EFE1`) and system bar icon contrast to match.
+
+### Removed
+- **Complete Firebase telemetry & tracking removal.** Removed the `:telemetry` module, Firebase Analytics, Firebase Crashlytics, Google Services Gradle plugins, `PrivacyPreferences`, ProGuard Firebase rules, onboarding analytics/crash-log toggles, and unused Firebase/analytics base strings. No app telemetry or crash reporting is included or sent.
+
 ## [v0.5.1] - 2026-12-24
 ### Fixed
 - **Page curl: removed black page / black slab during page turns.** Disabled hardware bitmaps on

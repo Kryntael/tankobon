@@ -24,9 +24,14 @@ import kotlin.math.sin
  * Sitting inside the same container as [Pager] lets this view automatically inherit the reader's
  * hardware layer color filters (grayscale / inverted colors) from `ReaderActivity`.
  *
- * To avoid GPU driver glitches with `texs = null` in `Canvas.drawVertices` and reduce per-frame
- * draw calls, the mirrored backside texture is pre-composited once per turn into [backBitmap]
- * with a paper tint adapted to the actual page luminance.
+ * Anti-flicker measures:
+ * - Uses `ARGB_8888` snapshots (falling back to `RGB_565` only on OOM) to prevent screentone
+ *   shimmer and gradient banding during motion.
+ * - Recreates `BitmapShader` instances inside [prepareBackBuffer] whenever snapshot pixels are
+ *   updated so HWUI never samples a stale texture from the previous page turn.
+ * - Disables `ANTI_ALIAS_FLAG` on textured `drawVertices` passes to avoid hairline triangle-seam
+ *   flicker, while enabling `DITHER_FLAG` on all shadow gradients.
+ * - Holds the flat completed destination page via [showFinalPage] while `ViewPager` settles.
  */
 class PageCurlView(context: Context) : View(context) {
 
@@ -38,14 +43,14 @@ class PageCurlView(context: Context) : View(context) {
     private var backShader: BitmapShader? = null
 
     private val underPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
-    private val frontMeshPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val backMeshPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val frontMeshPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+    private val backMeshPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
 
-    private val backPaperTintPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val underShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val flapShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val frontShadePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val backShadePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val backPaperTintPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
+    private val underShadowPaint = Paint(Paint.DITHER_FLAG)
+    private val flapShadowPaint = Paint(Paint.DITHER_FLAG)
+    private val frontShadePaint = Paint(Paint.DITHER_FLAG)
+    private val backShadePaint = Paint(Paint.DITHER_FLAG)
     private val edgeLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1.25f
@@ -62,6 +67,7 @@ class PageCurlView(context: Context) : View(context) {
     private val flapShadowBuffer = CurlMeshBuffer()
 
     private var curlState: CurlState? = null
+    private var holdFlatBitmap: Bitmap? = null
     private var paperTintColor: Int = Color.argb(214, 247, 244, 236)
     private var isDarkPaper: Boolean = false
 
@@ -85,6 +91,11 @@ class PageCurlView(context: Context) : View(context) {
                 isDarkPaper = false
                 paperTintColor = Color.argb(214, 247, 244, 236)
             }
+            // Sepia
+            4 -> {
+                isDarkPaper = false
+                paperTintColor = Color.argb(214, 240, 229, 204)
+            }
             2 -> {
                 isDarkPaper = false
                 paperTintColor = Color.argb(210, 152, 152, 155)
@@ -106,12 +117,12 @@ class PageCurlView(context: Context) : View(context) {
             1f,
             0f,
             intArrayOf(
-                Color.argb(78, 0, 0, 0),
-                Color.argb(40, 0, 0, 0),
-                Color.argb(14, 0, 0, 0),
+                Color.argb(72, 0, 0, 0),
+                Color.argb(36, 0, 0, 0),
+                Color.argb(12, 0, 0, 0),
                 Color.TRANSPARENT,
             ),
-            floatArrayOf(0f, 0.25f, 0.6f, 1f),
+            floatArrayOf(0f, 0.25f, 0.62f, 1f),
             Shader.TileMode.CLAMP,
         )
 
@@ -122,8 +133,8 @@ class PageCurlView(context: Context) : View(context) {
             1f,
             0f,
             intArrayOf(
-                Color.argb(52, 0, 0, 0),
-                Color.argb(20, 0, 0, 0),
+                Color.argb(46, 0, 0, 0),
+                Color.argb(18, 0, 0, 0),
                 Color.TRANSPARENT,
             ),
             floatArrayOf(0f, 0.45f, 1f),
@@ -139,8 +150,8 @@ class PageCurlView(context: Context) : View(context) {
             intArrayOf(
                 Color.TRANSPARENT,
                 Color.TRANSPARENT,
-                Color.argb(18, 0, 0, 0),
-                Color.argb(48, 0, 0, 0),
+                Color.argb(16, 0, 0, 0),
+                Color.argb(44, 0, 0, 0),
             ),
             floatArrayOf(0f, 0.3f, 0.72f, 1f),
             Shader.TileMode.CLAMP,
@@ -148,9 +159,9 @@ class PageCurlView(context: Context) : View(context) {
 
         // Cylinder specular sheen + crease shadow across the curved back edge and flat flap.
         val highlightColor = if (isDark) {
-            Color.argb(38, 255, 255, 255)
+            Color.argb(36, 255, 255, 255)
         } else {
-            Color.argb(102, 255, 255, 255)
+            Color.argb(96, 255, 255, 255)
         }
         backShadePaint.shader = LinearGradient(
             0f,
@@ -158,10 +169,10 @@ class PageCurlView(context: Context) : View(context) {
             1f,
             0f,
             intArrayOf(
-                Color.argb(52, 0, 0, 0),
+                Color.argb(48, 0, 0, 0),
                 highlightColor,
-                Color.argb(34, 0, 0, 0),
-                Color.argb(14, 0, 0, 0),
+                Color.argb(30, 0, 0, 0),
+                Color.argb(12, 0, 0, 0),
                 Color.argb(4, 0, 0, 0),
             ),
             floatArrayOf(0f, 0.2f, 0.48f, 0.65f, 1f),
@@ -173,7 +184,8 @@ class PageCurlView(context: Context) : View(context) {
 
     /**
      * Ensures reusable offscreen snapshot buffers exist for `(w, h)`.
-     * Returns `(frontBitmap, underBitmap)` or null if dimensions are invalid or allocation fails.
+     * Prefers `ARGB_8888` to avoid screentone/gradient banding flicker, falling back to `RGB_565`
+     * under memory pressure.
      */
     fun obtainSnapshotBuffers(w: Int, h: Int): Pair<Bitmap, Bitmap>? {
         if (w <= 0 || h <= 0) return null
@@ -192,21 +204,19 @@ class PageCurlView(context: Context) : View(context) {
             return currentFront to currentUnder
         }
         recycleBuffers()
+        return allocateBuffers(w, h, Bitmap.Config.ARGB_8888)
+            ?: allocateBuffers(w, h, Bitmap.Config.RGB_565)
+    }
+
+    private fun allocateBuffers(w: Int, h: Int, config: Bitmap.Config): Pair<Bitmap, Bitmap>? {
         return try {
-            val front = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
-            val back = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
-            val under = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
+            val front = Bitmap.createBitmap(w, h, config)
+            val back = Bitmap.createBitmap(w, h, config)
+            val under = Bitmap.createBitmap(w, h, config)
             frontBitmap = front
             backBitmap = back
             underBitmap = under
-
-            val fShader = BitmapShader(front, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-            val bShader = BitmapShader(back, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-            frontShader = fShader
-            backShader = bShader
-            frontMeshPaint.shader = fShader
-            backMeshPaint.shader = bShader
-
+            refreshShaders(front, back)
             front to under
         } catch (_: OutOfMemoryError) {
             recycleBuffers()
@@ -214,10 +224,19 @@ class PageCurlView(context: Context) : View(context) {
         }
     }
 
+    private fun refreshShaders(front: Bitmap, back: Bitmap) {
+        val fShader = BitmapShader(front, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        val bShader = BitmapShader(back, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        frontShader = fShader
+        backShader = bShader
+        frontMeshPaint.shader = fShader
+        backMeshPaint.shader = bShader
+    }
+
     /**
      * Pre-composites [backBitmap] from [frontBitmap] with a paper tint adapted to the page's
-     * actual luminance so white pages always show soft cream paper bleed-through and dark pages
-     * show muted charcoal paper.
+     * actual luminance, then refreshes `BitmapShader` bindings so HWUI always uploads the latest
+     * page pixels (eliminating stale-frame flicker across consecutive turns).
      */
     fun prepareBackBuffer() {
         val front = frontBitmap ?: return
@@ -239,6 +258,8 @@ class PageCurlView(context: Context) : View(context) {
         val canvas = Canvas(back)
         canvas.drawBitmap(front, 0f, 0f, underPaint)
         canvas.drawColor(tintColor)
+
+        refreshShaders(front, back)
     }
 
     private fun estimatePageLuminance(bitmap: Bitmap): Float {
@@ -248,7 +269,6 @@ class PageCurlView(context: Context) : View(context) {
 
         var sum = 0f
         var count = 0
-        // Sample a 5×5 interior grid (~0.02 ms) focusing on paper margins and page body.
         for (ix in 0..4) {
             val x = ((ix + 0.5f) / 5f * w).toInt().coerceIn(0, w - 1)
             for (iy in 0..4) {
@@ -266,7 +286,21 @@ class PageCurlView(context: Context) : View(context) {
      * Updates the current curl frame and triggers a redraw.
      */
     fun updateCurl(state: CurlState) {
+        holdFlatBitmap = null
         curlState = state
+        if (visibility != VISIBLE) {
+            visibility = VISIBLE
+        }
+        invalidate()
+    }
+
+    /**
+     * Holds the final flat page (`under` when [showUnder] is true, `front` otherwise) on screen
+     * while `ViewPager` completes its layout and tile upload underneath.
+     */
+    fun showFinalPage(showUnder: Boolean) {
+        curlState = null
+        holdFlatBitmap = if (showUnder) underBitmap else frontBitmap
         if (visibility != VISIBLE) {
             visibility = VISIBLE
         }
@@ -278,6 +312,7 @@ class PageCurlView(context: Context) : View(context) {
      */
     fun clearCurl() {
         curlState = null
+        holdFlatBitmap = null
         visibility = GONE
     }
 
@@ -285,6 +320,7 @@ class PageCurlView(context: Context) : View(context) {
      * Frees the snapshot bitmaps when the viewer is destroyed.
      */
     fun recycleBuffers() {
+        holdFlatBitmap = null
         frontShader = null
         backShader = null
         frontMeshPaint.shader = null
@@ -304,6 +340,12 @@ class PageCurlView(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
+        val held = holdFlatBitmap
+        if (held != null && !held.isRecycled) {
+            canvas.drawBitmap(held, 0f, 0f, underPaint)
+            return
+        }
+
         val state = curlState ?: return
         val front = frontBitmap ?: return
         val back = backBitmap ?: return
@@ -333,23 +375,25 @@ class PageCurlView(context: Context) : View(context) {
         val shadowFade = sin(PI.toFloat() * state.progress).coerceIn(0f, 1f)
 
         // 1. Soft cast shadow falling onto the exposed under page along the curved crest.
-        PageCurlGeometry.buildUnderShadowMesh(state, underShadowBuffer)?.let { shadowMesh ->
-            underShadowPaint.alpha = (255f * shadowFade).toInt()
-            canvas.drawVertices(
-                Canvas.VertexMode.TRIANGLES,
-                shadowMesh.vertCount * 2,
-                shadowMesh.verts,
-                0,
-                shadowMesh.shadeCoords,
-                0,
-                null,
-                0,
-                shadowMesh.indices,
-                0,
-                shadowMesh.indexCount,
-                underShadowPaint,
-            )
-            underShadowPaint.alpha = 255
+        if (shadowFade > 0.005f) {
+            PageCurlGeometry.buildUnderShadowMesh(state, underShadowBuffer)?.let { shadowMesh ->
+                underShadowPaint.alpha = (255f * shadowFade).toInt()
+                canvas.drawVertices(
+                    Canvas.VertexMode.TRIANGLES,
+                    shadowMesh.vertCount * 2,
+                    shadowMesh.verts,
+                    0,
+                    shadowMesh.shadeCoords,
+                    0,
+                    null,
+                    0,
+                    shadowMesh.indices,
+                    0,
+                    shadowMesh.indexCount,
+                    underShadowPaint,
+                )
+                underShadowPaint.alpha = 255
+            }
         }
 
         // 2. Front sheet: flat region + front-facing cylinder bend (0..π/2).
@@ -368,7 +412,7 @@ class PageCurlView(context: Context) : View(context) {
                 frontMesh.indexCount,
                 frontMeshPaint,
             )
-            if (state.radius > 0.5f) {
+            if (state.radius > 0.5f && shadowFade > 0.005f) {
                 frontShadePaint.alpha = (255f * shadowFade).toInt()
                 canvas.drawVertices(
                     Canvas.VertexMode.TRIANGLES,
@@ -389,23 +433,25 @@ class PageCurlView(context: Context) : View(context) {
         }
 
         // 3. Soft drop shadow underneath the floating curled-over backside flap edge.
-        PageCurlGeometry.buildFlapShadowMesh(state, flapShadowBuffer)?.let { flapShadow ->
-            flapShadowPaint.alpha = (255f * shadowFade).toInt()
-            canvas.drawVertices(
-                Canvas.VertexMode.TRIANGLES,
-                flapShadow.vertCount * 2,
-                flapShadow.verts,
-                0,
-                flapShadow.shadeCoords,
-                0,
-                null,
-                0,
-                flapShadow.indices,
-                0,
-                flapShadow.indexCount,
-                flapShadowPaint,
-            )
-            flapShadowPaint.alpha = 255
+        if (shadowFade > 0.005f) {
+            PageCurlGeometry.buildFlapShadowMesh(state, flapShadowBuffer)?.let { flapShadow ->
+                flapShadowPaint.alpha = (255f * shadowFade).toInt()
+                canvas.drawVertices(
+                    Canvas.VertexMode.TRIANGLES,
+                    flapShadow.vertCount * 2,
+                    flapShadow.verts,
+                    0,
+                    flapShadow.shadeCoords,
+                    0,
+                    null,
+                    0,
+                    flapShadow.indices,
+                    0,
+                    flapShadow.indexCount,
+                    flapShadowPaint,
+                )
+                flapShadowPaint.alpha = 255
+            }
         }
 
         // 4. Back sheet: pre-composited backside texture (mirrored ink bleed-through + paper tint)
@@ -425,22 +471,24 @@ class PageCurlView(context: Context) : View(context) {
                 backMesh.indexCount,
                 backMeshPaint,
             )
-            backShadePaint.alpha = (255f * shadowFade.coerceAtLeast(0.2f)).toInt()
-            canvas.drawVertices(
-                Canvas.VertexMode.TRIANGLES,
-                backMesh.vertCount * 2,
-                backMesh.verts,
-                0,
-                backMesh.shadeCoords,
-                0,
-                null,
-                0,
-                backMesh.indices,
-                0,
-                backMesh.indexCount,
-                backShadePaint,
-            )
-            backShadePaint.alpha = 255
+            if (shadowFade > 0.005f) {
+                backShadePaint.alpha = (255f * shadowFade).toInt()
+                canvas.drawVertices(
+                    Canvas.VertexMode.TRIANGLES,
+                    backMesh.vertCount * 2,
+                    backMesh.verts,
+                    0,
+                    backMesh.shadeCoords,
+                    0,
+                    null,
+                    0,
+                    backMesh.indices,
+                    0,
+                    backMesh.indexCount,
+                    backShadePaint,
+                )
+                backShadePaint.alpha = 255
+            }
         }
     }
 

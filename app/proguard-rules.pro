@@ -77,10 +77,6 @@
 # XmlUtil
 -keep public enum nl.adaptivity.xmlutil.EventType { *; }
 
-# Firebase
--keep class com.google.firebase.installations.** { *; }
--keep interface com.google.firebase.installations.** { *; }
-
 # Google ML Kit — on-device text recognition (Latin bundle) + translation.
 # ML Kit registers its internal model/component implementations via reflection
 # (Firebase-style ComponentRegistrar discovery). Under R8 (full mode) these classes get

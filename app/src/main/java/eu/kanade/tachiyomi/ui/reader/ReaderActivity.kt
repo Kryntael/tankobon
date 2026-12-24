@@ -870,6 +870,7 @@ class ReaderActivity : BaseActivity() {
         }
 
         private val grayBackgroundColor = Color.rgb(0x20, 0x21, 0x25)
+        private val sepiaBackgroundColor = Color.rgb(0xF4, 0xEC, 0xD8)
 
         /*
          * Initializes the reader subscriptions.
@@ -882,6 +883,7 @@ class ReaderActivity : BaseActivity() {
                             0 -> Color.WHITE
                             2 -> grayBackgroundColor
                             3 -> automaticBackgroundColor()
+                            4 -> sepiaBackgroundColor
                             else -> Color.BLACK
                         },
                     )

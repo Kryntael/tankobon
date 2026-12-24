@@ -524,6 +524,154 @@
         <item name="colorSurfaceContainerHighest">@color/monochrome_surfaceContainerHighest</item>
     </style>
 
+    <!--== Washi Theme ==-->
+    <style name="Theme.Tachiyomi.Washi">
+        <item name="colorPrimary">@color/washi_primary</item>
+        <item name="colorOnPrimary">@color/washi_onPrimary</item>
+        <item name="colorPrimaryContainer">@color/washi_primaryContainer</item>
+        <item name="colorOnPrimaryContainer">@color/washi_onPrimaryContainer</item>
+        <item name="colorPrimaryInverse">@color/washi_inversePrimary</item>
+        <item name="colorSecondary">@color/washi_secondary</item>
+        <item name="colorOnSecondary">@color/washi_onSecondary</item>
+        <item name="colorSecondaryContainer">@color/washi_secondaryContainer</item>
+        <item name="colorOnSecondaryContainer">@color/washi_onSecondaryContainer</item>
+        <item name="colorTertiary">@color/washi_tertiary</item>
+        <item name="colorOnTertiary">@color/washi_onTertiary</item>
+        <item name="colorTertiaryContainer">@color/washi_tertiaryContainer</item>
+        <item name="colorOnTertiaryContainer">@color/washi_onTertiaryContainer</item>
+        <item name="android:colorBackground">@color/washi_background</item>
+        <item name="colorOnBackground">@color/washi_onBackground</item>
+        <item name="colorSurface">@color/washi_surface</item>
+        <item name="colorOnSurface">@color/washi_onSurface</item>
+        <item name="colorSurfaceVariant">@color/washi_surfaceVariant</item>
+        <item name="colorOnSurfaceVariant">@color/washi_onSurfaceVariant</item>
+        <item name="elevationOverlayColor">@color/washi_surfaceTint</item>
+        <item name="colorSurfaceInverse">@color/washi_inverseSurface</item>
+        <item name="colorOnSurfaceInverse">@color/washi_inverseOnSurface</item>
+        <item name="colorError">@color/washi_error</item>
+        <item name="colorOnError">@color/washi_onError</item>
+        <item name="colorErrorContainer">@color/washi_errorContainer</item>
+        <item name="colorOnErrorContainer">@color/washi_onErrorContainer</item>
+        <item name="colorOutline">@color/washi_outline</item>
+        <item name="colorOutlineVariant">@color/washi_outlineVariant</item>
+        <item name="colorSurfaceContainer">@color/washi_surfaceContainer</item>
+        <item name="colorSurfaceContainerHigh">@color/washi_surfaceContainerHigh</item>
+        <item name="colorSurfaceContainerHighest">@color/washi_surfaceContainerHighest</item>
+        <item name="colorSurfaceContainerLow">@color/washi_surfaceContainerLow</item>
+        <item name="colorSurfaceContainerLowest">@color/washi_surfaceContainerLowest</item>
+    </style>
+
+    <!--== Matcha Theme ==-->
+    <style name="Theme.Tachiyomi.Matcha">
+        <item name="colorPrimary">@color/matcha_primary</item>
+        <item name="colorOnPrimary">@color/matcha_onPrimary</item>
+        <item name="colorPrimaryContainer">@color/matcha_primaryContainer</item>
+        <item name="colorOnPrimaryContainer">@color/matcha_onPrimaryContainer</item>
+        <item name="colorPrimaryInverse">@color/matcha_inversePrimary</item>
+        <item name="colorSecondary">@color/matcha_secondary</item>
+        <item name="colorOnSecondary">@color/matcha_onSecondary</item>
+        <item name="colorSecondaryContainer">@color/matcha_secondaryContainer</item>
+        <item name="colorOnSecondaryContainer">@color/matcha_onSecondaryContainer</item>
+        <item name="colorTertiary">@color/matcha_tertiary</item>
+        <item name="colorOnTertiary">@color/matcha_onTertiary</item>
+        <item name="colorTertiaryContainer">@color/matcha_tertiaryContainer</item>
+        <item name="colorOnTertiaryContainer">@color/matcha_onTertiaryContainer</item>
+        <item name="android:colorBackground">@color/matcha_background</item>
+        <item name="colorOnBackground">@color/matcha_onBackground</item>
+        <item name="colorSurface">@color/matcha_surface</item>
+        <item name="colorOnSurface">@color/matcha_onSurface</item>
+        <item name="colorSurfaceVariant">@color/matcha_surfaceVariant</item>
+        <item name="colorOnSurfaceVariant">@color/matcha_onSurfaceVariant</item>
+        <item name="elevationOverlayColor">@color/matcha_surfaceTint</item>
+        <item name="colorSurfaceInverse">@color/matcha_inverseSurface</item>
+        <item name="colorOnSurfaceInverse">@color/matcha_inverseOnSurface</item>
+        <item name="colorError">@color/matcha_error</item>
+        <item name="colorOnError">@color/matcha_onError</item>
+        <item name="colorErrorContainer">@color/matcha_errorContainer</item>
+        <item name="colorOnErrorContainer">@color/matcha_onErrorContainer</item>
+        <item name="colorOutline">@color/matcha_outline</item>
+        <item name="colorOutlineVariant">@color/matcha_outlineVariant</item>
+        <item name="colorSurfaceContainer">@color/matcha_surfaceContainer</item>
+        <item name="colorSurfaceContainerHigh">@color/matcha_surfaceContainerHigh</item>
+        <item name="colorSurfaceContainerHighest">@color/matcha_surfaceContainerHighest</item>
+        <item name="colorSurfaceContainerLow">@color/matcha_surfaceContainerLow</item>
+        <item name="colorSurfaceContainerLowest">@color/matcha_surfaceContainerLowest</item>
+    </style>
+
+    <!--== Sakura Theme ==-->
+    <style name="Theme.Tachiyomi.Sakura">
+        <item name="colorPrimary">@color/sakura_primary</item>
+        <item name="colorOnPrimary">@color/sakura_onPrimary</item>
+        <item name="colorPrimaryContainer">@color/sakura_primaryContainer</item>
+        <item name="colorOnPrimaryContainer">@color/sakura_onPrimaryContainer</item>
+        <item name="colorPrimaryInverse">@color/sakura_inversePrimary</item>
+        <item name="colorSecondary">@color/sakura_secondary</item>
+        <item name="colorOnSecondary">@color/sakura_onSecondary</item>
+        <item name="colorSecondaryContainer">@color/sakura_secondaryContainer</item>
+        <item name="colorOnSecondaryContainer">@color/sakura_onSecondaryContainer</item>
+        <item name="colorTertiary">@color/sakura_tertiary</item>
+        <item name="colorOnTertiary">@color/sakura_onTertiary</item>
+        <item name="colorTertiaryContainer">@color/sakura_tertiaryContainer</item>
+        <item name="colorOnTertiaryContainer">@color/sakura_onTertiaryContainer</item>
+        <item name="android:colorBackground">@color/sakura_background</item>
+        <item name="colorOnBackground">@color/sakura_onBackground</item>
+        <item name="colorSurface">@color/sakura_surface</item>
+        <item name="colorOnSurface">@color/sakura_onSurface</item>
+        <item name="colorSurfaceVariant">@color/sakura_surfaceVariant</item>
+        <item name="colorOnSurfaceVariant">@color/sakura_onSurfaceVariant</item>
+        <item name="elevationOverlayColor">@color/sakura_surfaceTint</item>
+        <item name="colorSurfaceInverse">@color/sakura_inverseSurface</item>
+        <item name="colorOnSurfaceInverse">@color/sakura_inverseOnSurface</item>
+        <item name="colorError">@color/sakura_error</item>
+        <item name="colorOnError">@color/sakura_onError</item>
+        <item name="colorErrorContainer">@color/sakura_errorContainer</item>
+        <item name="colorOnErrorContainer">@color/sakura_onErrorContainer</item>
+        <item name="colorOutline">@color/sakura_outline</item>
+        <item name="colorOutlineVariant">@color/sakura_outlineVariant</item>
+        <item name="colorSurfaceContainer">@color/sakura_surfaceContainer</item>
+        <item name="colorSurfaceContainerHigh">@color/sakura_surfaceContainerHigh</item>
+        <item name="colorSurfaceContainerHighest">@color/sakura_surfaceContainerHighest</item>
+        <item name="colorSurfaceContainerLow">@color/sakura_surfaceContainerLow</item>
+        <item name="colorSurfaceContainerLowest">@color/sakura_surfaceContainerLowest</item>
+    </style>
+
+    <!--== Amber Ink Theme ==-->
+    <style name="Theme.Tachiyomi.AmberInk">
+        <item name="colorPrimary">@color/amberink_primary</item>
+        <item name="colorOnPrimary">@color/amberink_onPrimary</item>
+        <item name="colorPrimaryContainer">@color/amberink_primaryContainer</item>
+        <item name="colorOnPrimaryContainer">@color/amberink_onPrimaryContainer</item>
+        <item name="colorPrimaryInverse">@color/amberink_inversePrimary</item>
+        <item name="colorSecondary">@color/amberink_secondary</item>
+        <item name="colorOnSecondary">@color/amberink_onSecondary</item>
+        <item name="colorSecondaryContainer">@color/amberink_secondaryContainer</item>
+        <item name="colorOnSecondaryContainer">@color/amberink_onSecondaryContainer</item>
+        <item name="colorTertiary">@color/amberink_tertiary</item>
+        <item name="colorOnTertiary">@color/amberink_onTertiary</item>
+        <item name="colorTertiaryContainer">@color/amberink_tertiaryContainer</item>
+        <item name="colorOnTertiaryContainer">@color/amberink_onTertiaryContainer</item>
+        <item name="android:colorBackground">@color/amberink_background</item>
+        <item name="colorOnBackground">@color/amberink_onBackground</item>
+        <item name="colorSurface">@color/amberink_surface</item>
+        <item name="colorOnSurface">@color/amberink_onSurface</item>
+        <item name="colorSurfaceVariant">@color/amberink_surfaceVariant</item>
+        <item name="colorOnSurfaceVariant">@color/amberink_onSurfaceVariant</item>
+        <item name="elevationOverlayColor">@color/amberink_surfaceTint</item>
+        <item name="colorSurfaceInverse">@color/amberink_inverseSurface</item>
+        <item name="colorOnSurfaceInverse">@color/amberink_inverseOnSurface</item>
+        <item name="colorError">@color/amberink_error</item>
+        <item name="colorOnError">@color/amberink_onError</item>
+        <item name="colorErrorContainer">@color/amberink_errorContainer</item>
+        <item name="colorOnErrorContainer">@color/amberink_onErrorContainer</item>
+        <item name="colorOutline">@color/amberink_outline</item>
+        <item name="colorOutlineVariant">@color/amberink_outlineVariant</item>
+        <item name="colorSurfaceContainer">@color/amberink_surfaceContainer</item>
+        <item name="colorSurfaceContainerHigh">@color/amberink_surfaceContainerHigh</item>
+        <item name="colorSurfaceContainerHighest">@color/amberink_surfaceContainerHighest</item>
+        <item name="colorSurfaceContainerLow">@color/amberink_surfaceContainerLow</item>
+        <item name="colorSurfaceContainerLowest">@color/amberink_surfaceContainerLowest</item>
+    </style>
+
     <!--== AMOLED Mode Overlay ==-->
     <style name="ThemeOverlay.Tachiyomi.Amoled" parent="" />
 
@@ -538,8 +686,8 @@
         <item name="postSplashScreenTheme">@style/Theme.Tachiyomi</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar" tools:targetApi="o_mr1">false</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="o_mr1">true</item>
     </style>
 
 </resources>

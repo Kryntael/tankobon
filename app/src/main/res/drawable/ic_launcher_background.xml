@@ -1,9 +1,26 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="432"
     android:viewportHeight="432">
+    <path android:pathData="M0,0h432v432h-432z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="216"
+                android:centerY="196"
+                android:gradientRadius="268"
+                android:type="radial">
+                <item android:color="#FFFFFCF7" android:offset="0.0" />
+                <item android:color="#FFF7EFE1" android:offset="0.62" />
+                <item android:color="#FFE8D7BF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Subtle editorial bookplate hairline frame -->
     <path
-        android:pathData="M0,0h432v432h-432z"
-        android:fillColor="#FDF9F4" />
+        android:pathData="M116,100h200a16,16 0,0 1,16 16v200a16,16 0,0 1,-16 16h-200a16,16 0,0 1,-16 -16v-200a16,16 0,0 1,16 -16z"
+        android:strokeWidth="2.5"
+        android:strokeColor="#22483628"
+        android:fillColor="#00000000" />
 </vector>
