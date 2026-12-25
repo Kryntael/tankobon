@@ -15,6 +15,7 @@ import android.graphics.Rect
 import android.graphics.Shader
 import android.os.Build
 import android.view.View
+import androidx.core.graphics.ColorUtils
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -29,15 +30,16 @@ import kotlin.math.sin
  * hardware layer color filters (grayscale / inverted colors) from `ReaderActivity`.
  *
  * Anti-flicker measures:
- * - Uses `ARGB_8888` snapshots (falling back to `RGB_565` only on OOM) to prevent screentone
- *   shimmer and gradient banding during motion.
- * - Detects the actual rendered manga page rect inside letterbox bars so only the paper page curls
- *   in 3D and white manga pages always get warm ivory backside paper (never dark grey slabs).
- * - Recreates `BitmapShader` instances and calls `prepareToDraw()` inside [prepareBackBuffer]
- *   whenever snapshot pixels are updated so HWUI uploads fresh textures before frame 0.
- * - Disables `ANTI_ALIAS_FLAG` on textured `drawVertices` passes to avoid hairline triangle-seam
- *   flicker, while enabling `DITHER_FLAG` on all shadow gradients.
- * - Holds the flat completed destination page via [showFinalPage] while `ViewPager` settles.
+ * - Uses `ARGB_8888` snapshots (falling back to `RGB_565` only on OOM) cleared with the exact
+ *   reader background colour before drawing.
+ * - Keeps `frontBitmap` opaque outside the artwork so a taller under page cannot flash through
+ *   empty margins at turn start.
+ * - Blends the curled backside paper colour toward the active reader background so dark themes
+ *   never show a harsh pale-cream slab.
+ * - Clips `backMesh`, shading, shadows, and fallback reflection strictly to `contentRect`.
+ * - Stays `INVISIBLE` (not `GONE`) between turns to avoid layout-pass flashes on turn start,
+ *   refreshes `BitmapShader` instances and calls `prepareToDraw()` before frame 0, and fully
+ *   resets state in [clearCurl].
  */
 class PageCurlView(context: Context) : View(context) {
 
@@ -54,6 +56,7 @@ class PageCurlView(context: Context) : View(context) {
     private val clearPaint = Paint().apply {
         xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
     }
+    private val marginFillPaint = Paint()
 
     private val backPaperTintPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
     private val underShadowPaint = Paint(Paint.DITHER_FLAG)
@@ -80,45 +83,38 @@ class PageCurlView(context: Context) : View(context) {
     private var curlState: CurlState? = null
     private var holdFlatBitmap: Bitmap? = null
     private var holdFlatBgColor: Int = Color.TRANSPARENT
-    private var paperTintColor: Int = Color.argb(226, 248, 244, 235)
-    private var isDarkPaper: Boolean = false
+    private var paperTintColor: Int = blendBackPaperColor(Color.BLACK)
+    private var isDarkPaper: Boolean = true
 
     private val useVertexMesh = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
 
     init {
         isClickable = false
         isFocusable = false
-        visibility = GONE
-        configureShadingGradients(isDark = false)
+        visibility = INVISIBLE
+        backPaperTintPaint.color = paperTintColor
+        configureShadingGradients(isDarkPaper)
     }
 
     /**
-     * Adapts fallback paper tint and cylinder highlights when the reader theme changes.
-     * Per-turn [prepareBackBuffer] overrides paper tint using the actual page luminance so
-     * white manga pages never get a dark charcoal backside even under a black reader theme.
+     * Adapts backside paper tint and cylinder highlights when the reader background theme changes.
      */
     fun setReaderTheme(theme: Int) {
-        when (theme) {
-            0 -> {
-                isDarkPaper = false
-                paperTintColor = Color.argb(214, 247, 244, 236)
-            }
-            // Sepia
-            4 -> {
-                isDarkPaper = false
-                paperTintColor = Color.argb(214, 240, 229, 204)
-            }
-            2 -> {
-                isDarkPaper = false
-                paperTintColor = Color.argb(210, 152, 152, 155)
-            }
-            else -> {
-                isDarkPaper = true
-                paperTintColor = Color.argb(212, 36, 36, 40)
-            }
+        val bgColor = when (theme) {
+            0 -> Color.WHITE
+            2 -> Color.rgb(0x20, 0x21, 0x25)
+            4 -> Color.rgb(0xF4, 0xEC, 0xD8)
+            else -> Color.BLACK
         }
+        isDarkPaper = ColorUtils.calculateLuminance(bgColor) < 0.4
+        paperTintColor = blendBackPaperColor(bgColor)
         backPaperTintPaint.color = paperTintColor
         configureShadingGradients(isDarkPaper)
+    }
+
+    private fun blendBackPaperColor(bgColor: Int): Int {
+        val blended = ColorUtils.blendARGB(bgColor, PAPER_BASE_COLOR, 0.25f)
+        return ColorUtils.setAlphaComponent(blended, BACK_TINT_ALPHA)
     }
 
     private fun configureShadingGradients(isDark: Boolean) {
@@ -251,37 +247,37 @@ class PageCurlView(context: Context) : View(context) {
      * letterbox margins so only the paper page curls in 3D, refreshes `BitmapShader` bindings, and
      * warms up GPU textures via `prepareToDraw()`.
      */
-    fun prepareBackBuffer(bgColor: Int = Color.BLACK) {
+    fun prepareBackBuffer(bgColor: Int = Color.BLACK, exactBounds: Rect? = null) {
         val front = frontBitmap ?: return
         val back = backBitmap ?: return
         val under = underBitmap ?: return
         if (front.isRecycled || back.isRecycled || under.isRecycled) return
 
         frontBgColor = bgColor
-        detectPageContentRect(front, bgColor, contentRect)
-
-        val luminance = estimatePaperLuminance(front, contentRect)
-        val adaptiveIsDark = luminance < 0.35f
-        val tintColor = when {
-            luminance >= 0.68f -> Color.argb(226, 248, 244, 235) // Crisp warm ivory book paper
-            luminance >= 0.35f -> Color.argb(218, 214, 210, 202) // Warm neutral light-stone paper
-            else -> Color.argb(222, 46, 46, 52) // Comfortable matte charcoal paper
+        if (exactBounds != null && !exactBounds.isEmpty) {
+            contentRect.set(exactBounds)
+        } else {
+            detectPageContentRect(front, bgColor, contentRect)
         }
+
+        // Blend the backside paper colour toward the reader's background so dark themes never
+        // show a harsh pale-cream slab and light/sepia themes stay warm and natural.
+        val adaptiveIsDark = ColorUtils.calculateLuminance(bgColor) < 0.4
+        val tintColor = blendBackPaperColor(bgColor)
         isDarkPaper = adaptiveIsDark
         paperTintColor = tintColor
         backPaperTintPaint.color = tintColor
         configureShadingGradients(adaptiveIsDark)
 
+        back.eraseColor(Color.TRANSPARENT)
         val canvas = Canvas(back)
         canvas.drawBitmap(front, 0f, 0f, underPaint)
         canvas.drawColor(tintColor)
 
-        // Punch transparent letterbox margins out of ARGB_8888 front/back buffers so only the
-        // actual paper page curls over the reader background (no grey tube in empty bars).
-        if (front.hasAlpha() || front.config == Bitmap.Config.ARGB_8888) {
-            maskOutsideRect(front, contentRect)
-            maskOutsideRect(back, contentRect)
-        }
+        // Keep frontBitmap opaque with bgColor outside the artwork so a taller under page cannot
+        // flash through top/bottom margins when a turn starts; mask only backBitmap so no tinted
+        // backside strip ever extends past the artwork edges.
+        maskOutsideRect(back, contentRect, bgColor)
 
         refreshShaders(front, back)
         front.prepareToDraw()
@@ -289,16 +285,22 @@ class PageCurlView(context: Context) : View(context) {
         under.prepareToDraw()
     }
 
-    private fun maskOutsideRect(bitmap: Bitmap, rect: Rect) {
+    private fun maskOutsideRect(bitmap: Bitmap, rect: Rect, bgColor: Int) {
         val w = bitmap.width
         val h = bitmap.height
         if (rect.left <= 0 && rect.top <= 0 && rect.right >= w && rect.bottom >= h) return
+        val paint = if (bitmap.hasAlpha() || bitmap.config == Bitmap.Config.ARGB_8888) {
+            clearPaint
+        } else {
+            marginFillPaint.color = bgColor
+            marginFillPaint
+        }
         val c = Canvas(bitmap)
-        if (rect.top > 0) c.drawRect(0f, 0f, w.toFloat(), rect.top.toFloat(), clearPaint)
-        if (rect.bottom < h) c.drawRect(0f, rect.bottom.toFloat(), w.toFloat(), h.toFloat(), clearPaint)
-        if (rect.left > 0) c.drawRect(0f, rect.top.toFloat(), rect.left.toFloat(), rect.bottom.toFloat(), clearPaint)
+        if (rect.top > 0) c.drawRect(0f, 0f, w.toFloat(), rect.top.toFloat(), paint)
+        if (rect.bottom < h) c.drawRect(0f, rect.bottom.toFloat(), w.toFloat(), h.toFloat(), paint)
+        if (rect.left > 0) c.drawRect(0f, rect.top.toFloat(), rect.left.toFloat(), rect.bottom.toFloat(), paint)
         if (rect.right < w) {
-            c.drawRect(rect.right.toFloat(), rect.top.toFloat(), w.toFloat(), rect.bottom.toFloat(), clearPaint)
+            c.drawRect(rect.right.toFloat(), rect.top.toFloat(), w.toFloat(), rect.bottom.toFloat(), paint)
         }
     }
 
@@ -396,30 +398,6 @@ class PageCurlView(context: Context) : View(context) {
     }
 
     /**
-     * Samples the 80th-percentile luminance inside [rect] so white manga pages with heavy black
-     * ink artwork and dark letterbox bars are accurately classified as light paper.
-     */
-    private fun estimatePaperLuminance(bitmap: Bitmap, rect: Rect): Float {
-        val rw = rect.width()
-        val rh = rect.height()
-        if (rw <= 0 || rh <= 0) return 0.9f
-
-        val samples = FloatArray(64)
-        var idx = 0
-        for (ix in 0..7) {
-            val x = (rect.left + ((ix + 0.5f) / 8f * rw).toInt()).coerceIn(0, bitmap.width - 1)
-            for (iy in 0..7) {
-                val y = (rect.top + ((iy + 0.5f) / 8f * rh).toInt()).coerceIn(0, bitmap.height - 1)
-                val c = bitmap.getPixel(x, y)
-                samples[idx++] =
-                    (0.2126f * Color.red(c) + 0.7152f * Color.green(c) + 0.0722f * Color.blue(c)) / 255f
-            }
-        }
-        samples.sort()
-        return samples[51] // ~80th percentile = true paper stock brightness
-    }
-
-    /**
      * Updates the current curl frame and triggers a redraw.
      */
     fun updateCurl(state: CurlState) {
@@ -433,7 +411,7 @@ class PageCurlView(context: Context) : View(context) {
 
     /**
      * Holds the final flat page (`under` when [showUnder] is true, `front` otherwise) on screen
-     * while `ViewPager` completes its layout and tile upload underneath.
+     * until the real page view finishes its pre-draw pass underneath.
      */
     fun showFinalPage(showUnder: Boolean) {
         curlState = null
@@ -446,13 +424,15 @@ class PageCurlView(context: Context) : View(context) {
     }
 
     /**
-     * Clears the active curl state and hides the overlay view.
+     * Clears the active curl state and hides the overlay view without forcing a relayout.
      */
     fun clearCurl() {
         curlState = null
         holdFlatBitmap = null
         holdFlatBgColor = Color.TRANSPARENT
-        visibility = GONE
+        contentRect.setEmpty()
+        visibility = INVISIBLE
+        invalidate()
     }
 
     /**
@@ -461,6 +441,7 @@ class PageCurlView(context: Context) : View(context) {
     fun recycleBuffers() {
         holdFlatBitmap = null
         holdFlatBgColor = Color.TRANSPARENT
+        contentRect.setEmpty()
         frontShader = null
         backShader = null
         frontMeshPaint.shader = null
@@ -515,30 +496,20 @@ class PageCurlView(context: Context) : View(context) {
         }
     }
 
+    private fun clipToContentRect(canvas: Canvas): Int {
+        val hasBoundsClip = !contentRect.isEmpty &&
+            (contentRect.width() < width || contentRect.height() < height)
+        if (!hasBoundsClip) return -1
+        return canvas.save().also { canvas.clipRect(contentRect) }
+    }
+
     private fun drawCylinderMesh(canvas: Canvas, state: CurlState) {
         val shadowFade = sin(PI.toFloat() * state.progress).coerceIn(0f, 1f)
-        val hasLetterboxClip = !contentRect.isEmpty &&
-            (contentRect.width() < width || contentRect.height() < height)
-
-        // Clip curl sheets and shadows along the non-curl axis so nothing bleeds into letterbox bars.
-        val saveCount = if (hasLetterboxClip) {
-            canvas.save().also {
-                when (state.mode) {
-                    CurlMode.RIGHT_TO_LEFT, CurlMode.LEFT_TO_RIGHT -> {
-                        canvas.clipRect(0, contentRect.top, width, contentRect.bottom)
-                    }
-                    CurlMode.BOTTOM_TO_TOP -> {
-                        canvas.clipRect(contentRect.left, 0, contentRect.right, height)
-                    }
-                }
-            }
-        } else {
-            -1
-        }
 
         // 1. Soft cast shadow falling onto the exposed under page along the curved crest.
         if (shadowFade > 0.005f) {
             PageCurlGeometry.buildUnderShadowMesh(state, underShadowBuffer)?.let { shadowMesh ->
+                val clipSave = clipToContentRect(canvas)
                 underShadowPaint.alpha = (255f * shadowFade).toInt()
                 canvas.drawVertices(
                     Canvas.VertexMode.TRIANGLES,
@@ -555,10 +526,12 @@ class PageCurlView(context: Context) : View(context) {
                     underShadowPaint,
                 )
                 underShadowPaint.alpha = 255
+                if (clipSave != -1) canvas.restoreToCount(clipSave)
             }
         }
 
-        // 2. Front sheet: flat region + front-facing cylinder bend (0..π/2).
+        // 2. Front sheet (unclipped so its solid reader-background margins cover a taller under
+        //    page on the unpeeled side, preventing white flashes around landscape artwork).
         PageCurlGeometry.buildFrontMesh(state, frontMeshBuffer)?.let { frontMesh ->
             canvas.drawVertices(
                 Canvas.VertexMode.TRIANGLES,
@@ -575,6 +548,7 @@ class PageCurlView(context: Context) : View(context) {
                 frontMeshPaint,
             )
             if (state.radius > 0.5f && shadowFade > 0.005f) {
+                val clipSave = clipToContentRect(canvas)
                 frontShadePaint.alpha = (255f * shadowFade).toInt()
                 canvas.drawVertices(
                     Canvas.VertexMode.TRIANGLES,
@@ -591,12 +565,14 @@ class PageCurlView(context: Context) : View(context) {
                     frontShadePaint,
                 )
                 frontShadePaint.alpha = 255
+                if (clipSave != -1) canvas.restoreToCount(clipSave)
             }
         }
 
         // 3. Soft drop shadow underneath the floating curled-over backside flap edge.
         if (shadowFade > 0.005f) {
             PageCurlGeometry.buildFlapShadowMesh(state, flapShadowBuffer)?.let { flapShadow ->
+                val clipSave = clipToContentRect(canvas)
                 flapShadowPaint.alpha = (255f * shadowFade).toInt()
                 canvas.drawVertices(
                     Canvas.VertexMode.TRIANGLES,
@@ -613,12 +589,13 @@ class PageCurlView(context: Context) : View(context) {
                     flapShadowPaint,
                 )
                 flapShadowPaint.alpha = 255
+                if (clipSave != -1) canvas.restoreToCount(clipSave)
             }
         }
 
-        // 4. Back sheet: pre-composited backside texture (mirrored ink bleed-through + paper tint)
-        //    plus continuous 3D cylinder specular highlight & crease shading.
+        // 4. Back sheet strictly clipped to contentRect so no tinted strip extends past artwork.
         PageCurlGeometry.buildBackMesh(state, backMeshBuffer)?.let { backMesh ->
+            val clipSave = clipToContentRect(canvas)
             canvas.drawVertices(
                 Canvas.VertexMode.TRIANGLES,
                 backMesh.vertCount * 2,
@@ -651,10 +628,7 @@ class PageCurlView(context: Context) : View(context) {
                 )
                 backShadePaint.alpha = 255
             }
-        }
-
-        if (saveCount != -1) {
-            canvas.restoreToCount(saveCount)
+            if (clipSave != -1) canvas.restoreToCount(clipSave)
         }
     }
 
@@ -681,11 +655,13 @@ class PageCurlView(context: Context) : View(context) {
 
         val peeledPoly = PageCurlGeometry.clipPagePolygon(state, keepPeeledSide = true)
         if (peeledPoly.size >= 3) {
+            val clipSave = clipToContentRect(canvas)
             buildScreenPath(state, peeledPoly, fallbackClipPath)
             canvas.save()
             canvas.clipPath(fallbackClipPath)
             canvas.drawRect(0f, 0f, w, state.viewHeight, underShadowPaint)
             canvas.restore()
+            if (clipSave != -1) canvas.restoreToCount(clipSave)
         }
 
         val frontPoly = PageCurlGeometry.clipPagePolygon(state, keepPeeledSide = false)
@@ -698,6 +674,7 @@ class PageCurlView(context: Context) : View(context) {
         }
 
         if (peeledPoly.size >= 3) {
+            val clipSave = clipToContentRect(canvas)
             val reflected = peeledPoly.map { PageCurlGeometry.reflectCanonicalPoint(state, it) }
             buildScreenPath(state, reflected, fallbackClipPath)
 
@@ -731,6 +708,7 @@ class PageCurlView(context: Context) : View(context) {
             canvas.restore()
 
             canvas.drawPath(fallbackClipPath, edgeLinePaint)
+            if (clipSave != -1) canvas.restoreToCount(clipSave)
         }
 
         (underShadowPaint.shader as? LinearGradient)?.setLocalMatrix(null)
@@ -751,5 +729,10 @@ class PageCurlView(context: Context) : View(context) {
             x = PageCurlGeometry.fromCanonicalX(state.mode, state.viewWidth, cx, cy),
             y = PageCurlGeometry.fromCanonicalY(state.mode, cx, cy),
         )
+    }
+
+    companion object {
+        private const val PAPER_BASE_COLOR = 0xFFF2EFE6.toInt()
+        private const val BACK_TINT_ALPHA = 230
     }
 }

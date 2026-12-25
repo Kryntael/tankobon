@@ -3,9 +3,11 @@ package eu.kanade.tachiyomi.ui.reader.viewer.pager
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -14,7 +16,9 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
+import androidx.core.view.OneShotPreDrawListener
 import androidx.core.view.children
+import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.widget.ViewPagerAdapter
 import kotlin.math.abs
 
@@ -63,11 +67,14 @@ class PageCurlController(
 
     private var activePointerId = MotionEvent.INVALID_POINTER_ID
 
-    // Guard to avoid clearing the overlay before ViewPager finishes laying out the new item
+    // Guard to avoid clearing the overlay before the real target page draws its next frame
     private var pendingHideRunnable: Runnable? = null
+    private var pendingPreDrawListener: OneShotPreDrawListener? = null
+    private val snapshotBounds = Rect()
 
     val isActive: Boolean
-        get() = isDragging || animator?.isRunning == true || pendingHideRunnable != null
+        get() = isDragging || animator?.isRunning == true || pendingHideRunnable != null ||
+            pendingPreDrawListener != null
 
     /**
      * Returns true when a programmatic single-page turn should animate via page curl.
@@ -505,8 +512,9 @@ class PageCurlController(
             pager.setCurrentItem(finalTarget, false)
         }
 
+        val showUnder = if (commit) wasForward else !wasForward
         if (keepOverlay) {
-            curlView.showFinalPage(showUnder = if (commit) wasForward else !wasForward)
+            curlView.showFinalPage(showUnder = showUnder)
             return
         }
 
@@ -517,28 +525,28 @@ class PageCurlController(
             return
         }
 
-        // Hold the flat completed destination page on screen for 3 animation frames so 90/120 Hz
-        // displays finish laying out and uploading ViewPager tiles underneath (zero flicker).
-        curlView.showFinalPage(showUnder = if (commit) wasForward else !wasForward)
+        // Hold the flat completed destination page until the real page view is ready to draw.
+        curlView.showFinalPage(showUnder = showUnder)
         cancelPendingHide()
-        var framesRemaining = HANDOFF_FRAMES
-        val stepRunnable = object : Runnable {
-            override fun run() {
-                framesRemaining--
-                if (framesRemaining <= 0) {
-                    pendingHideRunnable = null
-                    curlView.clearCurl()
-                    onIdleChanged(true)
-                } else {
-                    curlView.postOnAnimation(this)
-                }
-            }
+
+        val targetView = findViewForPosition(pager.currentItem) ?: pager
+        val hideRunnable = Runnable {
+            pendingHideRunnable = null
+            pendingPreDrawListener = null
+            curlView.clearCurl()
+            onIdleChanged(true)
         }
-        pendingHideRunnable = stepRunnable
-        pager.postOnAnimation(stepRunnable)
+        pendingHideRunnable = hideRunnable
+        pendingPreDrawListener = OneShotPreDrawListener.add(targetView) {
+            pendingPreDrawListener = null
+            curlView.post(hideRunnable)
+        }
+        targetView.invalidate()
     }
 
     private fun cancelPendingHide() {
+        pendingPreDrawListener?.removeListener()
+        pendingPreDrawListener = null
         pendingHideRunnable?.let {
             pager.removeCallbacks(it)
             curlView.removeCallbacks(it)
@@ -566,7 +574,23 @@ class PageCurlController(
         val underBgColor = resolvePageBackgroundColor(underView)
         renderViewToBitmap(frontView, frontBmp, frontBgColor)
         renderViewToBitmap(underView, underBmp, underBgColor)
-        curlView.prepareBackBuffer(frontBgColor)
+
+        val exactBounds = if (frontView is ReaderPageImageView && frontView.getDrawnImageBounds(snapshotBounds)) {
+            if (frontView.width != w || frontView.height != h) {
+                val sx = w.toFloat() / frontView.width.coerceAtLeast(1)
+                val sy = h.toFloat() / frontView.height.coerceAtLeast(1)
+                snapshotBounds.set(
+                    (snapshotBounds.left * sx).toInt().coerceIn(0, w - 1),
+                    (snapshotBounds.top * sy).toInt().coerceIn(0, h - 1),
+                    (snapshotBounds.right * sx).toInt().coerceIn(1, w),
+                    (snapshotBounds.bottom * sy).toInt().coerceIn(1, h),
+                )
+            }
+            snapshotBounds
+        } else {
+            null
+        }
+        curlView.prepareBackBuffer(frontBgColor, exactBounds)
         return true
     }
 
@@ -578,9 +602,9 @@ class PageCurlController(
     }
 
     private fun renderViewToBitmap(view: View?, target: Bitmap, bgColor: Int) {
-        val canvas = Canvas(target)
-        canvas.drawColor(bgColor)
+        target.eraseColor(bgColor)
         if (view != null && view.width > 0 && view.height > 0) {
+            val canvas = Canvas(target)
             val saveCount = canvas.save()
             if (view.width != target.width || view.height != target.height) {
                 canvas.scale(target.width.toFloat() / view.width, target.height.toFloat() / view.height)
@@ -598,8 +622,13 @@ class PageCurlController(
         }
         return when (viewer.config.theme) {
             0 -> Color.WHITE
-            2 -> Color.rgb(0x2A, 0x2A, 0x2A)
-            4 -> Color.rgb(0xF4, 0xEC, 0xD8) // Sepia
+            2 -> GRAY_BG_COLOR
+            3 -> {
+                val nightMode = viewer.activity.baseContext.resources.configuration.uiMode and
+                    Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+                if (nightMode) GRAY_BG_COLOR else Color.WHITE
+            }
+            4 -> SEPIA_BG_COLOR
             else -> Color.BLACK
         }
     }
@@ -675,6 +704,7 @@ class PageCurlController(
         private const val TAP_ANIMATION_DURATION_MS = 520L
         private const val SETTLE_SPRING_DURATION_MS = 520L
         private const val COMMIT_PROGRESS_THRESHOLD = 0.30f
-        private const val HANDOFF_FRAMES = 4
+        private val GRAY_BG_COLOR = Color.rgb(0x20, 0x21, 0x25)
+        private val SEPIA_BG_COLOR = Color.rgb(0xF4, 0xEC, 0xD8)
     }
 }

@@ -252,6 +252,24 @@ open class ReaderPageImageView @JvmOverloads constructor(
     }
 
     /**
+     * Writes the rendered artwork rectangle in this view's coordinates into [out], returning true
+     * when backed by a ready [SubsamplingScaleImageView].
+     */
+    fun getDrawnImageBounds(out: Rect): Boolean {
+        val view = pageView as? SubsamplingScaleImageView ?: return false
+        if (!view.isReady || view.sWidth <= 0 || view.sHeight <= 0 || width <= 0 || height <= 0) return false
+        val tl = view.sourceToViewCoord(0f, 0f) ?: return false
+        val br = view.sourceToViewCoord(view.sWidth.toFloat(), view.sHeight.toFloat()) ?: return false
+        val left = (view.left + tl.x).toInt().coerceIn(0, width - 1)
+        val top = (view.top + tl.y).toInt().coerceIn(0, height - 1)
+        val right = (view.left + br.x).toInt().coerceIn(left + 1, width)
+        val bottom = (view.top + br.y).toInt().coerceIn(top + 1, height)
+        if (right <= left || bottom <= top) return false
+        out.set(left, top, right, bottom)
+        return true
+    }
+
+    /**
      * Pans the image to the left by a screen's width worth.
      */
     fun panLeft() {

@@ -10,6 +10,15 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - `Fixed` - for any bug fixes.
 - `Other` - for technical stuff.
 
+## [v0.5.4] - 2026-12-25
+### Fixed
+- **Page curl: eliminated white margin flash when turning from a landscape spread to a taller white page.** Kept `frontBitmap` opaque with `frontBgColor` outside the artwork and left `frontMesh` unclipped so the taller `under` page can never shine through top/bottom margins at turn start.
+- **Page curl: matched curled backside colour to every reader background.** Erased `backBitmap` before compositing and blended the backside paper colour toward the active reader background (`ColorUtils.blendARGB(bgColor, 0xFFF2EFE6, 0.25f)` at alpha `230`), with `isDarkPaper` driven by `bgColor` luminance — muted charcoal on Black, natural warm paper on White/Sepia, and matching Slate on Gray/Auto.
+- **Page curl: exact artwork bounds clipping & clean reset.**
+  - Added `ReaderPageImageView.getDrawnImageBounds(out: Rect)` using `SubsamplingScaleImageView.sourceToViewCoord(...)` so `backMesh`, shading, shadows, and the API 26–27 fallback clip strictly to the rendered artwork rectangle (with pixel-scan fallback for non-SSIV views).
+  - Used `target.eraseColor(bgColor)` before capturing snapshots and matched `ReaderActivity` colours for Gray (`#202125`) and Auto (night gray / day white).
+  - Switched `PageCurlView` idle visibility to `INVISIBLE` (avoiding relayout flashes), cleared `contentRect` in `clearCurl()`, and replaced the fixed 4-frame hide timer in `finishTurn()` with a removable `OneShotPreDrawListener` (`doOnPreDraw`) so the overlay resets only once the real destination page is ready to draw.
+
 ## [v0.5.3] - 2026-12-24
 ### Fixed
 - **Page curl: eliminated dark gray backside slab on white manga pages.**
