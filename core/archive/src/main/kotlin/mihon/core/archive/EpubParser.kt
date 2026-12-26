@@ -226,19 +226,33 @@ class EpubParser(
 
         val spineEntries = getSpineEntries(doc, packageHref)
         val spinePathToIndex = LinkedHashMap<String, Int>()
-        val spineChapters = spineEntries.mapIndexed { index, entry ->
+        val resolvedSpine = spineEntries.mapIndexed { index, entry ->
             val resolved = resolveEntryName(entry) ?: entry
             spinePathToIndex.putIfAbsent(resolved, index)
-            val fallbackTitle = extractChapterTitle(resolved) ?: formatEntryTitle(resolved, index)
+            resolved
+        }
+
+        // Parse the explicit TOC first (nav.xhtml / toc.ncx) so opening a 60-chapter novel
+        // only parses 1 document instead of 60 full HTML documents.
+        val explicitToc = parseToc(doc, basePath, packageHref, spinePathToIndex)
+        val tocTitleByIndex = explicitToc.associateBy({ it.index }, { it.title })
+
+        val spineChapters = resolvedSpine.mapIndexed { index, resolved ->
+            val chapterTitle = tocTitleByIndex[index]
+                ?: if (explicitToc.isEmpty()) {
+                    extractChapterTitle(resolved) ?: formatEntryTitle(resolved, index)
+                } else {
+                    formatEntryTitle(resolved, index)
+                }
             EpubChapter(
                 index = index,
-                title = fallbackTitle,
+                title = chapterTitle,
                 href = resolved,
                 entryPath = resolved,
             )
         }
 
-        val toc = parseToc(doc, basePath, packageHref, spinePathToIndex).ifEmpty { spineChapters }
+        val toc = explicitToc.ifEmpty { spineChapters }
 
         return EpubBookMetadata(
             title = title,

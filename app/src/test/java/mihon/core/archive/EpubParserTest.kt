@@ -148,4 +148,48 @@ class EpubParserTest {
             EpubParser.resolveRelativePath("content/chapters", "../style.css?v=1"),
         )
     }
+
+    @Test
+    fun `toc-first metadata parsing avoids opening spine xhtml files`() {
+        val opened = mutableListOf<String>()
+        val files = mapOf(
+            "META-INF/container.xml" to """
+                <container version="1.0"><rootfiles>
+                  <rootfile full-path="OEBPS/content.opf"/>
+                </rootfiles></container>
+            """.trimIndent(),
+            "OEBPS/content.opf" to """
+                <package version="2.0">
+                  <manifest>
+                    <item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="c2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+                  </manifest>
+                  <spine toc="ncx">
+                    <itemref idref="c1"/>
+                    <itemref idref="c2"/>
+                  </spine>
+                </package>
+            """.trimIndent(),
+            "OEBPS/toc.ncx" to """
+                <ncx><navMap>
+                  <navPoint id="n1"><navLabel><text>Chapter One</text></navLabel><content src="ch1.xhtml"/></navPoint>
+                  <navPoint id="n2"><navLabel><text>Chapter Two</text></navLabel><content src="ch2.xhtml"/></navPoint>
+                </navMap></ncx>
+            """.trimIndent(),
+            "OEBPS/ch1.xhtml" to "<html><body><p>Should not be parsed during metadata load</p></body></html>",
+            "OEBPS/ch2.xhtml" to "<html><body><p>Should not be parsed during metadata load</p></body></html>",
+        )
+        val parser = EpubParser(
+            entryNames = files.keys,
+            openStream = { name ->
+                opened.add(name)
+                files[name]?.toByteArray(StandardCharsets.UTF_8)?.let(::ByteArrayInputStream)
+            },
+        )
+        val meta = parser.getBookMetadata()
+        assertEquals(listOf("Chapter One", "Chapter Two"), meta.toc.map { it.title })
+        assertFalse(opened.contains("OEBPS/ch1.xhtml"))
+        assertFalse(opened.contains("OEBPS/ch2.xhtml"))
+    }
 }

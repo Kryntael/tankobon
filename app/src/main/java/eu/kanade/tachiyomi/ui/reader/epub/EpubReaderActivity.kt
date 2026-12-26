@@ -7,6 +7,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
@@ -15,6 +18,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
@@ -107,6 +111,7 @@ import eu.kanade.domain.chapter.model.toDbVolume
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.ui.reader.viewer.pager.PageCurlView
 import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.view.setComposeContent
 import kotlinx.coroutines.Dispatchers
@@ -174,6 +179,9 @@ class EpubReaderActivity : BaseActivity() {
 
     private var epubReader: EpubReader? = null
     private var webViewRef: WebView? = null
+    private var curlDriver: EpubPageCurlDriver? = null
+    private var persistJob: Job? = null
+    private val chapterHtmlCache = object : LinkedHashMap<String, String>(6, 0.75f, true) {}
     private var mangaId: Long = -1L
     private var volumeId: Long = -1L
 
@@ -284,8 +292,13 @@ class EpubReaderActivity : BaseActivity() {
 
     override fun onDestroy() {
         searchJob?.cancel()
+        persistJob?.cancel()
+        persistProgress()
         pendingChapterUrl = null
         renderedChapterBytes = null
+        chapterHtmlCache.clear()
+        curlDriver?.release()
+        curlDriver = null
         webViewRef?.apply {
             stopLoading()
             removeJavascriptInterface("TankobonEpub")
@@ -329,7 +342,7 @@ class EpubReaderActivity : BaseActivity() {
                     if (format !is Format.Epub) error("Selected file is not an EPUB archive")
 
                     val reader = format.file.epubReader(this@EpubReaderActivity)
-                    reader.preloadEntries()
+                    reader.preloadTextEntries()
                     val metadata: EpubBookMetadata = reader.getBookMetadata()
                     if (metadata.spine.isEmpty()) {
                         reader.close()
@@ -372,22 +385,46 @@ class EpubReaderActivity : BaseActivity() {
         currentPageIndex = 0
         currentTotalPages = 1
         currentRatio = initialRatio.coerceIn(0f, 1f)
+        curlDriver?.cancelActiveImmediately()
+
+        val canUseCache = initialFragment == null && highlightQuery == null && initialRatio == 0f
+        val opts = currentRenderOptions()
+        val prevTitle = spineChapters.getOrNull(index - 1)?.let { ch ->
+            tocChapters.lastOrNull { it.index <= ch.index }?.title ?: ch.title
+        }
+        val nextTitle = spineChapters.getOrNull(index + 1)?.let { ch ->
+            tocChapters.lastOrNull { it.index <= ch.index }?.title ?: ch.title
+        }
+        val cacheKey = "${index}_${opts.hashCode()}_${topInsetDp}_$bottomInsetDp"
 
         lifecycleScope.launch {
-            val html = withContext(Dispatchers.IO) {
+            val cached = if (canUseCache) synchronized(chapterHtmlCache) { chapterHtmlCache[cacheKey] } else null
+            val html = cached ?: withContext(Dispatchers.IO) {
                 val raw = reader.readTextEntry(chapter.entryPath)
                     ?: "<html><body><p>Unable to read section: ${chapter.title}</p></body></html>"
                 EpubReaderHtmlBuilder.buildChapterHtml(
                     rawXhtml = raw,
                     chapterEntryPath = chapter.entryPath,
-                    options = currentRenderOptions(),
+                    options = opts,
                     initialRatio = initialRatio,
                     initialFragment = initialFragment,
                     searchQuery = highlightQuery,
                     searchOccurrence = highlightOccurrence,
                     topInsetDp = topInsetDp,
                     bottomInsetDp = bottomInsetDp,
-                )
+                    prevChapterTitle = prevTitle,
+                    nextChapterTitle = nextTitle,
+                ).also { built ->
+                    if (canUseCache) {
+                        synchronized(chapterHtmlCache) {
+                            chapterHtmlCache[cacheKey] = built
+                            while (chapterHtmlCache.size > 4) {
+                                val firstKey = chapterHtmlCache.keys.firstOrNull() ?: break
+                                chapterHtmlCache.remove(firstKey)
+                            }
+                        }
+                    }
+                }
             }
             val token = ++renderCounter
             renderedChapterBytes = html.toByteArray(StandardCharsets.UTF_8)
@@ -401,7 +438,8 @@ class EpubReaderActivity : BaseActivity() {
                 // AndroidView factory may not have run yet right after isLoading flips to false.
                 pendingChapterUrl = chapterUrl
             }
-            persistProgress()
+            schedulePersistProgress()
+            prewarmAdjacentChapters(index, opts)
         }
     }
 
@@ -418,9 +456,62 @@ class EpubReaderActivity : BaseActivity() {
     )
 
     private fun pushRenderOptions() {
+        val bgInt = android.graphics.Color.parseColor(theme.bgHex)
         val jsOpts = currentRenderOptions().toJsObject()
-        webViewRef?.setBackgroundColor(android.graphics.Color.parseColor(theme.bgHex))
+        synchronized(chapterHtmlCache) { chapterHtmlCache.clear() }
+        curlDriver?.cancelActiveImmediately()
+        curlDriver?.setThemeBackgroundColor(bgInt)
+        webViewRef?.setBackgroundColor(bgInt)
         webViewRef?.evaluateJavascript("window.__tbUpdateOptions && window.__tbUpdateOptions($jsOpts);", null)
+    }
+
+    private fun prewarmAdjacentChapters(activeIndex: Int, opts: EpubRenderOptions) {
+        val reader = epubReader ?: return
+        val targets = listOf(activeIndex + 1, activeIndex - 1).filter { it in spineChapters.indices }
+        if (targets.isEmpty()) return
+        lifecycleScope.launch(Dispatchers.IO) {
+            for (idx in targets) {
+                val key = "${idx}_${opts.hashCode()}_${topInsetDp}_$bottomInsetDp"
+                val exists = synchronized(chapterHtmlCache) { chapterHtmlCache.containsKey(key) }
+                if (exists) continue
+                val ch = spineChapters.getOrNull(idx) ?: continue
+                val raw = reader.readTextEntry(ch.entryPath) ?: continue
+                val prevTitle = spineChapters.getOrNull(idx - 1)?.let { c ->
+                    tocChapters.lastOrNull { it.index <= c.index }?.title ?: c.title
+                }
+                val nextTitle = spineChapters.getOrNull(idx + 1)?.let { c ->
+                    tocChapters.lastOrNull { it.index <= c.index }?.title ?: c.title
+                }
+                val built = EpubReaderHtmlBuilder.buildChapterHtml(
+                    rawXhtml = raw,
+                    chapterEntryPath = ch.entryPath,
+                    options = opts,
+                    initialRatio = 0f,
+                    initialFragment = null,
+                    searchQuery = null,
+                    searchOccurrence = 0,
+                    topInsetDp = topInsetDp,
+                    bottomInsetDp = bottomInsetDp,
+                    prevChapterTitle = prevTitle,
+                    nextChapterTitle = nextTitle,
+                )
+                synchronized(chapterHtmlCache) {
+                    chapterHtmlCache[key] = built
+                    while (chapterHtmlCache.size > 4) {
+                        val firstKey = chapterHtmlCache.keys.firstOrNull() ?: break
+                        chapterHtmlCache.remove(firstKey)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun schedulePersistProgress() {
+        persistJob?.cancel()
+        persistJob = lifecycleScope.launch {
+            delay(600)
+            persistProgress()
+        }
     }
 
     private fun applySystemBars() {
@@ -655,6 +746,60 @@ class EpubReaderActivity : BaseActivity() {
                 if (!snippet.isNullOrBlank()) {
                     currentSnippet = snippet
                 }
+                schedulePersistProgress()
+            }
+        }
+
+        @JavascriptInterface
+        fun onRequestCurlTurn(forward: Boolean) {
+            runOnUiThread {
+                val driver = curlDriver ?: return@runOnUiThread
+                val originIdx = currentPageIndex
+                val targetIdx = if (forward) {
+                    (originIdx + 1).coerceAtMost(currentTotalPages - 1)
+                } else {
+                    (originIdx - 1).coerceAtLeast(0)
+                }
+                if (targetIdx == originIdx) {
+                    if (forward && currentChapterIndex + 1 < spineChapters.size) {
+                        loadChapter(currentChapterIndex + 1, initialRatio = 0f)
+                    } else if (!forward && currentChapterIndex > 0) {
+                        loadChapter(currentChapterIndex - 1, initialRatio = 1f)
+                    }
+                    return@runOnUiThread
+                }
+                val bgInt = android.graphics.Color.parseColor(theme.bgHex)
+                val started = driver.startTapTurn(
+                    forward = forward,
+                    bgColor = bgInt,
+                    requestUnderPage = { token ->
+                        webViewRef?.evaluateJavascript(
+                            "window.__tbPrepareCurlPage && window.__tbPrepareCurlPage($targetIdx, $token);",
+                            null,
+                        )
+                    },
+                    onComplete = { committed ->
+                        if (!committed) {
+                            webViewRef?.evaluateJavascript(
+                                "window.__tbSetPageImmediate && window.__tbSetPageImmediate($originIdx);",
+                                null,
+                            )
+                        }
+                    },
+                )
+                if (!started) {
+                    webViewRef?.evaluateJavascript(
+                        "window.__tbSetPageImmediate && window.__tbSetPageImmediate($targetIdx);",
+                        null,
+                    )
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun onCurlUnderReady(token: Long) {
+            runOnUiThread {
+                curlDriver?.onUnderPageReady(token)
             }
         }
 
@@ -730,8 +875,15 @@ class EpubReaderActivity : BaseActivity() {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
-                        WebView(ctx).apply {
-                            layoutParams = ViewGroup.LayoutParams(
+                        val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop
+                        var dragDownX = 0f
+                        var dragDownY = 0f
+                        var dragActive = false
+                        var dragOriginPage = 0
+                        var velocityTracker: VelocityTracker? = null
+
+                        val webView = WebView(ctx).apply {
+                            layoutParams = FrameLayout.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                             )
@@ -779,10 +931,120 @@ class EpubReaderActivity : BaseActivity() {
                                     }
                                 }
                             }
-                            webViewRef = this
+                        }
+
+                        val curlView = PageCurlView(ctx).apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
+                            setReaderBackgroundColor(android.graphics.Color.parseColor(theme.bgHex))
+                        }
+
+                        val driver = EpubPageCurlDriver(webView, curlView)
+                        curlDriver = driver
+                        webViewRef = webView
+
+                        object : FrameLayout(ctx) {
+                            override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+                                val curlEnabled = pageMode == "paginated" && pageAnim == "curl" &&
+                                    activeSheet == ActiveSheet.NONE && !isLoading && errorMessage == null
+                                if (!curlEnabled) return false
+
+                                when (ev.actionMasked) {
+                                    MotionEvent.ACTION_DOWN -> {
+                                        dragDownX = ev.x
+                                        dragDownY = ev.y
+                                        dragActive = false
+                                        velocityTracker?.recycle()
+                                        velocityTracker = VelocityTracker.obtain().apply { addMovement(ev) }
+                                    }
+                                    MotionEvent.ACTION_MOVE -> {
+                                        velocityTracker?.addMovement(ev)
+                                        val dx = ev.x - dragDownX
+                                        val dy = ev.y - dragDownY
+                                        if (!dragActive && kotlin.math.abs(dx) > touchSlop &&
+                                            kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.2f
+                                        ) {
+                                            val forward = dx < 0f
+                                            val origin = currentPageIndex
+                                            val target = if (forward) origin + 1 else origin - 1
+                                            if (target in 0 until currentTotalPages) {
+                                                dragOriginPage = origin
+                                                val bgInt = android.graphics.Color.parseColor(theme.bgHex)
+                                                val started = driver.beginDrag(
+                                                    forward = forward,
+                                                    startX = ev.x,
+                                                    startY = ev.y,
+                                                    bgColor = bgInt,
+                                                    requestUnderPage = { token ->
+                                                        webView.evaluateJavascript(
+                                                            "window.__tbPrepareCurlPage && " +
+                                                                "window.__tbPrepareCurlPage($target, $token);",
+                                                            null,
+                                                        )
+                                                    },
+                                                    onComplete = { committed ->
+                                                        if (!committed) {
+                                                            webView.evaluateJavascript(
+                                                                "window.__tbSetPageImmediate && " +
+                                                                    "window.__tbSetPageImmediate($dragOriginPage);",
+                                                                null,
+                                                            )
+                                                        }
+                                                    },
+                                                )
+                                                if (started) {
+                                                    dragActive = true
+                                                    return true
+                                                }
+                                            }
+                                        }
+                                    }
+                                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                        velocityTracker?.recycle()
+                                        velocityTracker = null
+                                        dragActive = false
+                                    }
+                                }
+                                return false
+                            }
+
+                            @SuppressLint("ClickableViewAccessibility")
+                            override fun onTouchEvent(event: MotionEvent): Boolean {
+                                if (!dragActive) return super.onTouchEvent(event)
+                                velocityTracker?.addMovement(event)
+                                when (event.actionMasked) {
+                                    MotionEvent.ACTION_MOVE -> {
+                                        driver.updateDrag(event.x, event.y)
+                                    }
+                                    MotionEvent.ACTION_UP -> {
+                                        velocityTracker?.computeCurrentVelocity(1000)
+                                        val vx = velocityTracker?.xVelocity ?: 0f
+                                        driver.finishDrag(vx)
+                                        velocityTracker?.recycle()
+                                        velocityTracker = null
+                                        dragActive = false
+                                    }
+                                    MotionEvent.ACTION_CANCEL -> {
+                                        driver.finishDrag(0f)
+                                        velocityTracker?.recycle()
+                                        velocityTracker = null
+                                        dragActive = false
+                                    }
+                                }
+                                return true
+                            }
+                        }.apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
+                            addView(webView)
+                            addView(curlView)
                             pendingChapterUrl?.let { url ->
                                 pendingChapterUrl = null
-                                loadUrl(url)
+                                webView.loadUrl(url)
                             }
                         }
                     },

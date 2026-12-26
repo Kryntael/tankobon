@@ -209,6 +209,8 @@ object EpubReaderHtmlBuilder {
         searchOccurrence: Int,
         topInsetDp: Int,
         bottomInsetDp: Int,
+        prevChapterTitle: String? = null,
+        nextChapterTitle: String? = null,
     ): String {
         val doc: Document = Jsoup.parse(rawXhtml)
         // Strip untrusted scripts and inline event handlers for strict offline privacy/security.
@@ -224,9 +226,30 @@ object EpubReaderHtmlBuilder {
         // while keeping our reader overrides last so user theme/font always win.
         val headStyles = doc.select("head link[rel=stylesheet]").joinToString("\n") { it.outerHtml() }
         val inlineStyles = doc.select("head style").joinToString("\n") { "<style>${it.data()}</style>" }
-        val bodyHtml = doc.body()?.html().orEmpty()
+        val bodyHtml = doc.body().html()
         val entryDir = chapterEntryPath.substringBeforeLast('/', "")
         val baseHref = if (entryDir.isEmpty()) "$VIRTUAL_ORIGIN/" else "$VIRTUAL_ORIGIN/$entryDir/"
+
+        val prevCardHtml = if (!prevChapterTitle.isNullOrBlank()) {
+            """
+            <button type="button" class="tb-chapter-nav tb-prev-nav" data-nav="prev">
+              <span class="tb-nav-kicker">↑ Previous section</span>
+              <span class="tb-nav-title">${escapeHtmlText(prevChapterTitle)}</span>
+            </button>
+            """.trimIndent()
+        } else {
+            ""
+        }
+        val nextCardHtml = if (!nextChapterTitle.isNullOrBlank()) {
+            """
+            <button type="button" class="tb-chapter-nav tb-next-nav" data-nav="next">
+              <span class="tb-nav-kicker">Next section →</span>
+              <span class="tb-nav-title">${escapeHtmlText(nextChapterTitle)}</span>
+            </button>
+            """.trimIndent()
+        } else {
+            ""
+        }
 
         val initPayload = json.encodeToString(
             InitPayload(
@@ -398,11 +421,50 @@ object EpubReaderHtmlBuilder {
                   color: #111111 !important;
                   box-shadow: 0 0 0 2px rgba(255, 179, 0, 0.35);
                 }
+                .tb-chapter-nav {
+                  display: none;
+                  width: 100%;
+                  text-align: left;
+                  padding: 14px 16px;
+                  margin: 18px 0;
+                  border-radius: 14px;
+                  border: 1px solid rgba(128, 128, 128, 0.22);
+                  background: rgba(128, 128, 128, 0.08);
+                  color: var(--tb-fg) !important;
+                  font-family: -apple-system, BlinkMacSystemFont, Roboto, sans-serif !important;
+                  cursor: pointer;
+                }
+                .tb-chapter-nav:active {
+                  opacity: 0.72;
+                }
+                .tb-nav-kicker {
+                  display: block;
+                  font-size: 11px;
+                  letter-spacing: 0.04em;
+                  text-transform: uppercase;
+                  color: var(--tb-accent);
+                  margin-bottom: 3px;
+                  font-weight: 600;
+                }
+                .tb-nav-title {
+                  display: block;
+                  font-size: 15px;
+                  font-weight: 600;
+                  color: var(--tb-fg);
+                }
+                body.tb-scroll .tb-chapter-nav {
+                  display: block;
+                }
+                body.tb-scroll {
+                  -webkit-overflow-scrolling: touch;
+                }
               </style>
             </head>
             <body>
               <div id="tb-viewport">
+                $prevCardHtml
                 <div id="tb-content">$bodyHtml</div>
+                $nextCardHtml
               </div>
               <div id="tb-curl-shade"></div>
               <script>
@@ -670,6 +732,7 @@ object EpubReaderHtmlBuilder {
 
                   viewport.addEventListener('touchmove', function(e) {
                     if (opts.pageMode !== 'paginated' || e.touches.length !== 1 || animating) return;
+                    if (opts.pageMode === 'paginated' && opts.pageAnim === 'curl') return;
                     var dx = e.touches[0].clientX - touchStartX;
                     var dy = e.touches[0].clientY - touchStartY;
                     if (!dragging) {
@@ -685,12 +748,6 @@ object EpubReaderHtmlBuilder {
                     var resistance = ((pageIndex === 0 && dx > 0) || (pageIndex === totalPages - 1 && dx < 0)) ? 0.28 : 0.92;
                     content.style.transition = 'none';
                     content.style.transform = 'translate3d(' + (-pageIndex * vw + dx * resistance) + 'px, 0, 0)';
-                    if (opts.pageAnim === 'curl') {
-                      var frac = Math.min(1, Math.abs(dx) / (vw * 0.6));
-                      shade.style.transition = 'none';
-                      shade.style.opacity = String(frac * 0.72);
-                      shade.style.transform = 'translate3d(' + ((dx < 0 ? 40 : -40) + (dx / vw) * 70) + '%, 0, 0)';
-                    }
                   }, { passive: true });
 
                   viewport.addEventListener('touchend', function(e) {
@@ -701,7 +758,7 @@ object EpubReaderHtmlBuilder {
                     var dy = endY - touchStartY;
                     var dt = Date.now() - touchStartTime;
 
-                    if (dragging && opts.pageMode === 'paginated') {
+                    if (dragging && opts.pageMode === 'paginated' && opts.pageAnim !== 'curl') {
                       dragging = false;
                       var vw = Math.max(1, window.innerWidth);
                       var threshold = Math.min(90, vw * 0.16);
@@ -715,10 +772,19 @@ object EpubReaderHtmlBuilder {
                       return;
                     }
 
-                    // Simple tap detection (ignore clicks on links or active text selection)
+                    // Simple tap detection (ignore clicks on links, chapter nav buttons, or selection)
                     if (Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 350 && !hasSelection()) {
                       var target = e.target;
                       if (target && target.closest && target.closest('a[href]')) return;
+                      var navBtn = target && target.closest && target.closest('[data-nav]');
+                      if (navBtn) {
+                        var kind = navBtn.getAttribute('data-nav');
+                        if (bridge()) {
+                          if (kind === 'next') bridge().onRequestNextChapter();
+                          else if (kind === 'prev') bridge().onRequestPrevChapter();
+                        }
+                        return;
+                      }
                       var vw = Math.max(1, window.innerWidth);
                       var ratioX = endX / vw;
                       var mode = opts.tapNavMode || 'standard';
@@ -726,17 +792,17 @@ object EpubReaderHtmlBuilder {
                         if (bridge()) bridge().onToggleMenu();
                       } else if (mode === 'right_hand') {
                         if (ratioX < 0.20) {
-                          prevPage();
+                          requestTurn(false);
                         } else if (ratioX > 0.58) {
-                          nextPage();
+                          requestTurn(true);
                         } else if (bridge()) {
                           bridge().onToggleMenu();
                         }
                       } else {
                         if (ratioX < 0.28) {
-                          prevPage();
+                          requestTurn(false);
                         } else if (ratioX > 0.72) {
-                          nextPage();
+                          requestTurn(true);
                         } else if (bridge()) {
                           bridge().onToggleMenu();
                         }
@@ -744,11 +810,44 @@ object EpubReaderHtmlBuilder {
                     }
                   }, { passive: true });
 
-                  var scrollTimer = null;
+                  function requestTurn(forward) {
+                    if (opts.pageMode === 'paginated' && opts.pageAnim === 'curl') {
+                      if (forward && pageIndex + 1 >= totalPages) {
+                        if (bridge()) bridge().onRequestNextChapter();
+                        return;
+                      }
+                      if (!forward && pageIndex <= 0) {
+                        if (bridge()) bridge().onRequestPrevChapter();
+                        return;
+                      }
+                      if (bridge() && bridge().onRequestCurlTurn) {
+                        bridge().onRequestCurlTurn(forward);
+                        return;
+                      }
+                    }
+                    if (forward) nextPage(); else prevPage();
+                  }
+
+                  var scrollRaf = false;
+                  var scrollSnippetTimer = null;
                   window.addEventListener('scroll', function() {
                     if (opts.pageMode !== 'scroll') return;
-                    clearTimeout(scrollTimer);
-                    scrollTimer = setTimeout(reportState, 90);
+                    if (!scrollRaf) {
+                      scrollRaf = true;
+                      requestAnimationFrame(function() {
+                        scrollRaf = false;
+                        var b = bridge();
+                        if (!b) return;
+                        var maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+                        var ratio = maxScroll > 0 ? Math.min(1, Math.max(0, window.scrollY / maxScroll)) : 0;
+                        lastReportedRatio = ratio;
+                        var estPages = Math.max(1, Math.ceil(document.documentElement.scrollHeight / Math.max(1, window.innerHeight)));
+                        var estPage = Math.min(estPages - 1, Math.round(ratio * (estPages - 1)));
+                        b.onPageState(estPage, estPages, ratio, '');
+                      });
+                    }
+                    clearTimeout(scrollSnippetTimer);
+                    scrollSnippetTimer = setTimeout(reportState, 240);
                   }, { passive: true });
 
                   window.addEventListener('resize', function() {
@@ -764,8 +863,30 @@ object EpubReaderHtmlBuilder {
                       layout(true);
                     }
                   };
-                  window.__tbNextPage = nextPage;
-                  window.__tbPrevPage = prevPage;
+                  window.__tbNextPage = function() { requestTurn(true); };
+                  window.__tbPrevPage = function() { requestTurn(false); };
+                  window.__tbSetPageImmediate = function(idx) {
+                    if (opts.pageMode === 'scroll') return;
+                    pageIndex = Math.max(0, Math.min(totalPages - 1, idx));
+                    lastReportedRatio = totalPages > 1 ? pageIndex / (totalPages - 1) : 0;
+                    applyTransform(pageIndex, false, 0);
+                    reportState();
+                  };
+                  window.__tbPrepareCurlPage = function(targetIdx, token) {
+                    if (opts.pageMode === 'scroll') {
+                      if (bridge() && bridge().onCurlUnderReady) bridge().onCurlUnderReady(token);
+                      return;
+                    }
+                    pageIndex = Math.max(0, Math.min(totalPages - 1, targetIdx));
+                    lastReportedRatio = totalPages > 1 ? pageIndex / (totalPages - 1) : 0;
+                    applyTransform(pageIndex, false, 0);
+                    reportState();
+                    requestAnimationFrame(function() {
+                      requestAnimationFrame(function() {
+                        if (bridge() && bridge().onCurlUnderReady) bridge().onCurlUnderReady(token);
+                      });
+                    });
+                  };
                   window.__tbGoToRatio = function(r) {
                     var clamped = Math.max(0, Math.min(1, r));
                     lastReportedRatio = clamped;
@@ -822,6 +943,13 @@ object EpubReaderHtmlBuilder {
         return value
             .replace("&", "&amp;")
             .replace("\"", "&quot;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+    }
+
+    private fun escapeHtmlText(value: String): String {
+        return value
+            .replace("&", "&amp;")
             .replace("<", "&lt;")
             .replace(">", "&gt;")
     }

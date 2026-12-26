@@ -106,6 +106,14 @@ class PageCurlView(context: Context) : View(context) {
             4 -> Color.rgb(0xF4, 0xEC, 0xD8)
             else -> Color.BLACK
         }
+        setReaderBackgroundColor(bgColor)
+    }
+
+    /**
+     * Adapts backside paper tint, edge highlight, and cylinder shading to an arbitrary background
+     * color (used by the EPUB reader's Day/Sepia/Calm/Night/OLED themes).
+     */
+    fun setReaderBackgroundColor(bgColor: Int) {
         isDarkPaper = ColorUtils.calculateLuminance(bgColor) < 0.4
         paperTintColor = blendBackPaperColor(bgColor)
         backPaperTintPaint.color = paperTintColor
