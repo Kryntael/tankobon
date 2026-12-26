@@ -7,7 +7,7 @@ data class BackupOptions(
     val libraryEntries: Boolean = true,
     val categories: Boolean = true,
     val chapters: Boolean = true,
-    val tracking: Boolean = true,
+    val tracking: Boolean = false,
     val history: Boolean = true,
     val readEntries: Boolean = true,
     val appSettings: Boolean = true,
@@ -40,12 +40,6 @@ data class BackupOptions(
                 label = MR.strings.chapters,
                 getter = BackupOptions::chapters,
                 setter = { options, enabled -> options.copy(chapters = enabled) },
-                enabled = { it.libraryEntries },
-            ),
-            Entry(
-                label = MR.strings.track,
-                getter = BackupOptions::tracking,
-                setter = { options, enabled -> options.copy(tracking = enabled) },
                 enabled = { it.libraryEntries },
             ),
             Entry(

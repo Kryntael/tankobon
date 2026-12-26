@@ -18,10 +18,4 @@ sealed interface StatsData {
         val totalChapterCount: Int,
         val readChapterCount: Int,
     ) : StatsData
-
-    data class Trackers(
-        val trackedTitleCount: Int,
-        val meanScore: Double,
-        val trackerCount: Int,
-    ) : StatsData
 }
