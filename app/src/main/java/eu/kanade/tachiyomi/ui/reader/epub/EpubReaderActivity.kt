@@ -199,8 +199,17 @@ class EpubReaderActivity : BaseActivity() {
     private var textAlign by mutableStateOf(readerPreferences.epubTextAlign.get())
     private var pageMode by mutableStateOf(readerPreferences.epubPageMode.get())
     private var pageAnim by mutableStateOf(readerPreferences.epubPageAnim.get())
+    private var tapNavMode by mutableStateOf(readerPreferences.epubTapNavMode.get())
     private var warmth by mutableFloatStateOf(readerPreferences.epubWarmth.get().coerceIn(0f, 1f))
     private var brightness by mutableFloatStateOf(readerPreferences.epubBrightness.get().coerceIn(0f, 1f))
+
+    @Volatile
+    private var renderedChapterBytes: ByteArray? = null
+
+    @Volatile
+    private var renderedChapterToken: Long = 0L
+    private var renderCounter: Long = 0L
+    private var pendingChapterUrl: String? = null
 
     private var bookmarks by mutableStateOf<List<EpubBookmark>>(emptyList())
     private var searchQuery by mutableStateOf("")
@@ -236,7 +245,7 @@ class EpubReaderActivity : BaseActivity() {
 
         applyBrightness(brightness)
         applySystemBars()
-        if (readerPreferences.keepScreenOn.get()) {
+        if (readerPreferences.epubKeepScreenOn.get() || readerPreferences.keepScreenOn.get()) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
 
@@ -275,6 +284,8 @@ class EpubReaderActivity : BaseActivity() {
 
     override fun onDestroy() {
         searchJob?.cancel()
+        pendingChapterUrl = null
+        renderedChapterBytes = null
         webViewRef?.apply {
             stopLoading()
             removeJavascriptInterface("TankobonEpub")
@@ -287,7 +298,8 @@ class EpubReaderActivity : BaseActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (readerPreferences.readWithVolumeKeys.get() && activeSheet == ActiveSheet.NONE) {
+        val useVolumeKeys = readerPreferences.epubVolumeKeys.get() || readerPreferences.readWithVolumeKeys.get()
+        if (useVolumeKeys && activeSheet == ActiveSheet.NONE) {
             val inverted = readerPreferences.readWithVolumeKeysInverted.get()
             when (keyCode) {
                 KeyEvent.KEYCODE_VOLUME_UP -> {
@@ -377,14 +389,18 @@ class EpubReaderActivity : BaseActivity() {
                     bottomInsetDp = bottomInsetDp,
                 )
             }
-            val baseUrl = "${EpubReaderHtmlBuilder.VIRTUAL_ORIGIN}/${chapter.entryPath.substringBeforeLast('/', "")}/"
-            webViewRef?.loadDataWithBaseURL(
-                baseUrl,
-                html,
-                "text/html",
-                "UTF-8",
-                null,
-            )
+            val token = ++renderCounter
+            renderedChapterBytes = html.toByteArray(StandardCharsets.UTF_8)
+            renderedChapterToken = token
+            val chapterUrl = EpubReaderHtmlBuilder.buildChapterUrl(chapter.entryPath, token)
+            val webView = webViewRef
+            if (webView != null) {
+                pendingChapterUrl = null
+                webView.loadUrl(chapterUrl)
+            } else {
+                // AndroidView factory may not have run yet right after isLoading flips to false.
+                pendingChapterUrl = chapterUrl
+            }
             persistProgress()
         }
     }
@@ -398,6 +414,7 @@ class EpubReaderActivity : BaseActivity() {
         textAlign = textAlign,
         pageMode = pageMode,
         pageAnim = pageAnim,
+        tapNavMode = tapNavMode,
     )
 
     private fun pushRenderOptions() {
@@ -584,9 +601,19 @@ class EpubReaderActivity : BaseActivity() {
 
     private fun interceptRequest(request: WebResourceRequest): WebResourceResponse? {
         val uri = request.url ?: return emptyForbidden()
-        if (uri.host != EpubReaderHtmlBuilder.VIRTUAL_HOST) {
+        if (EpubReaderHtmlBuilder.shouldBlockRequest(uri.scheme, uri.host)) {
             // Strict offline privacy: block all remote/external network fetches.
             return emptyForbidden()
+        }
+        val scheme = uri.scheme?.lowercase()
+        if (scheme == "data" || scheme == "about" || scheme == "blob") {
+            // Let WebView handle inline data URIs, blobs, and about:blank natively.
+            return null
+        }
+        val renderToken = uri.getQueryParameter(EpubReaderHtmlBuilder.RENDER_QUERY_PARAM)?.toLongOrNull()
+        if (renderToken != null && renderToken == renderedChapterToken) {
+            val htmlBytes = renderedChapterBytes ?: return emptyNotFound()
+            return WebResourceResponse("text/html", "UTF-8", ByteArrayInputStream(htmlBytes))
         }
         val rawPath = uri.encodedPath?.trimStart('/').orEmpty()
         val decoded = EpubParser.decodeHref(rawPath)
@@ -599,7 +626,7 @@ class EpubReaderActivity : BaseActivity() {
     }
 
     private fun handleInternalNavigation(uri: Uri): Boolean {
-        if (uri.host != EpubReaderHtmlBuilder.VIRTUAL_HOST) {
+        if (!uri.host.equals(EpubReaderHtmlBuilder.VIRTUAL_HOST, ignoreCase = true)) {
             return true // Block external navigation
         }
         val rawPath = EpubParser.decodeHref(uri.encodedPath?.trimStart('/').orEmpty())
@@ -722,7 +749,9 @@ class EpubReaderActivity : BaseActivity() {
                                 builtInZoomControls = false
                                 displayZoomControls = false
                                 cacheMode = WebSettings.LOAD_NO_CACHE
-                                blockNetworkLoads = true
+                                // Must be false so Chromium dispatches virtual https://epub.tankobon.local/
+                                // requests to shouldInterceptRequest; external hosts are blocked there with 403.
+                                blockNetworkLoads = false
                                 loadsImagesAutomatically = true
                                 defaultTextEncodingName = StandardCharsets.UTF_8.name()
                             }
@@ -737,8 +766,24 @@ class EpubReaderActivity : BaseActivity() {
                                     view: WebView?,
                                     request: WebResourceRequest,
                                 ): Boolean = handleInternalNavigation(request.url)
+
+                                override fun onReceivedHttpError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    errorResponse: WebResourceResponse?,
+                                ) {
+                                    if (request?.isForMainFrame == true) {
+                                        logcat(LogPriority.WARN) {
+                                            "EPUB main-frame HTTP ${errorResponse?.statusCode} for ${request.url}"
+                                        }
+                                    }
+                                }
                             }
                             webViewRef = this
+                            pendingChapterUrl?.let { url ->
+                                pendingChapterUrl = null
+                                loadUrl(url)
+                            }
                         }
                     },
                 )

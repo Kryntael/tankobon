@@ -219,6 +219,12 @@ class ReaderPreferences(
 
     val epubBrightness: Preference<Float> = preferenceStore.getFloat("pref_epub_brightness", 0f)
 
+    val epubKeepScreenOn: Preference<Boolean> = preferenceStore.getBoolean("pref_epub_keep_screen_on", false)
+
+    val epubVolumeKeys: Preference<Boolean> = preferenceStore.getBoolean("pref_epub_volume_keys", false)
+
+    val epubTapNavMode: Preference<String> = preferenceStore.getString("pref_epub_tap_nav_mode", "standard")
+
     val epubPositionsJson: Preference<String> = preferenceStore.getString("pref_epub_positions_json", "{}")
 
     val epubBookmarksJson: Preference<String> = preferenceStore.getString("pref_epub_bookmarks_json", "{}")

@@ -80,6 +80,7 @@ data class EpubRenderOptions(
     val textAlign: String,
     val pageMode: String,
     val pageAnim: String,
+    val tapNavMode: String = "standard",
 ) {
     fun toJsObject(): String {
         return json.encodeToString(
@@ -99,6 +100,11 @@ data class EpubRenderOptions(
                     "none" -> "none"
                     else -> "curl"
                 },
+                tapNavMode = when (tapNavMode) {
+                    "right_hand" -> "right_hand"
+                    "disabled" -> "disabled"
+                    else -> "standard"
+                },
             ),
         )
     }
@@ -116,6 +122,7 @@ data class EpubRenderOptions(
         val textAlign: String,
         val pageMode: String,
         val pageAnim: String,
+        val tapNavMode: String,
     )
 
     companion object {
@@ -126,8 +133,38 @@ data class EpubRenderOptions(
 object EpubReaderHtmlBuilder {
     const val VIRTUAL_HOST = "epub.tankobon.local"
     const val VIRTUAL_ORIGIN = "https://$VIRTUAL_HOST"
+    const val RENDER_QUERY_PARAM = "__tb_render"
 
     private val json = Json { ignoreUnknownKeys = true }
+
+    /**
+     * Builds the virtual HTTPS URL for a chapter so WebView loads rendered HTML directly from
+     * [VIRTUAL_HOST] via `shouldInterceptRequest` instead of using a `data:` URI (which causes
+     * `ERR_HTTP_RESPONSE_CODE_FAILURE` when `shouldInterceptRequest` rejects non-virtual hosts).
+     */
+    fun buildChapterUrl(entryPath: String, renderToken: Long): String {
+        val normalized = entryPath.replace('\\', '/').trimStart('/')
+        val encodedPath = normalized.split('/').joinToString("/") { segment ->
+            java.net.URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
+        }
+        return "$VIRTUAL_ORIGIN/$encodedPath?$RENDER_QUERY_PARAM=$renderToken"
+    }
+
+    /**
+     * Returns true when a WebView resource request targets a remote/external origin that should
+     * be blocked to keep the reader strictly offline and private. Local/inline schemes such as
+     * `data:`, `blob:`, and `about:` are allowed through natively.
+     */
+    fun shouldBlockRequest(scheme: String?, host: String?): Boolean {
+        val lowerScheme = scheme?.lowercase(Locale.ROOT).orEmpty()
+        if (lowerScheme == "data" || lowerScheme == "about" || lowerScheme == "blob") {
+            return false
+        }
+        if (lowerScheme == "http" || lowerScheme == "https") {
+            return !host.equals(VIRTUAL_HOST, ignoreCase = true)
+        }
+        return true
+    }
 
     fun mimeTypeFor(entryPath: String): String {
         return when (entryPath.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
@@ -209,6 +246,10 @@ object EpubReaderHtmlBuilder {
             <head>
               <meta charset="utf-8" />
               <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+              <meta
+                http-equiv="Content-Security-Policy"
+                content="default-src 'self' https://epub.tankobon.local data: blob: 'unsafe-inline'; connect-src 'none';"
+              />
               <base href="${escapeHtmlAttr(baseHref)}" />
               $headStyles
               $inlineStyles
@@ -680,12 +721,25 @@ object EpubReaderHtmlBuilder {
                       if (target && target.closest && target.closest('a[href]')) return;
                       var vw = Math.max(1, window.innerWidth);
                       var ratioX = endX / vw;
-                      if (ratioX < 0.28) {
-                        prevPage();
-                      } else if (ratioX > 0.72) {
-                        nextPage();
-                      } else if (bridge()) {
-                        bridge().onToggleMenu();
+                      var mode = opts.tapNavMode || 'standard';
+                      if (mode === 'disabled') {
+                        if (bridge()) bridge().onToggleMenu();
+                      } else if (mode === 'right_hand') {
+                        if (ratioX < 0.20) {
+                          prevPage();
+                        } else if (ratioX > 0.58) {
+                          nextPage();
+                        } else if (bridge()) {
+                          bridge().onToggleMenu();
+                        }
+                      } else {
+                        if (ratioX < 0.28) {
+                          prevPage();
+                        } else if (ratioX > 0.72) {
+                          nextPage();
+                        } else if (bridge()) {
+                          bridge().onToggleMenu();
+                        }
                       }
                     }
                   }, { passive: true });
@@ -751,6 +805,11 @@ object EpubReaderHtmlBuilder {
                     if (!init.searchQuery && !init.fragment) {
                       layout(true);
                     }
+                    setTimeout(function() {
+                      if (!init.searchQuery && !init.fragment) {
+                        layout(true);
+                      }
+                    }, 180);
                   });
                 })();
               </script>

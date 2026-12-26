@@ -1024,6 +1024,8 @@
     <!-- Notes screen -->
     <string name="notes_placeholder">Enjoyed the part where…</string>
 
-
+    <!-- EPUB reader settings -->
+    <string name="pref_category_epub">EPUB &amp; Novel Reader</string>
+    <string name="pref_epub_summary">Themes, fonts, page layout, warmth, tap zones</string>
 
 </resources>
