@@ -25,8 +25,8 @@ android {
     defaultConfig {
         applicationId = "app.tankobon"
 
-        versionCode = 14
-        versionName = "0.6.0-alpha.1"
+        versionCode = 15
+        versionName = "0.6.0-alpha.2"
 
         buildConfigField("String", "COMMIT_COUNT", "\"${getLatestCommitCount()}\"")
         buildConfigField("String", "COMMIT_SHA", "\"${getLatestCommitSha()}\"")

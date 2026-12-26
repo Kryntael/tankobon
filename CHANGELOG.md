@@ -10,6 +10,28 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - `Fixed` - for any bug fixes.
 - `Other` - for technical stuff.
 
+## [v0.6.0-alpha.2] - 2026-12-26 (Pre-Alpha)
+### Fixed
+- **EPUB reader: fixed `net::ERR_HTTP_RESPONSE_CODE_FAILURE` on `data:text/html;charset=utf-8;base64,` and initial blank page.**
+  - Replaced `WebView.loadDataWithBaseURL()` with virtual-host loading (`https://epub.tankobon.local/<entryPath>?__tb_render=<token>`) served directly from memory in `shouldInterceptRequest`.
+  - Allowed inline `data:`, `about:`, and `blob:` schemes natively while keeping external `http://` and `https://` requests blocked with HTTP `403`, and added a strict offline CSP meta tag (`connect-src 'none'`).
+  - Queued initial chapter URL in `pendingChapterUrl` so `loadChapter()` never drops the request before `AndroidView`'s factory creates the `WebView`.
+  - Set `blockNetworkLoads = false` so Chromium always dispatches virtual-host requests to `shouldInterceptRequest`, logged main-frame HTTP errors, and added a 180 ms post-load re-layout pass for accurate page counts.
+
+### Added
+- **Dedicated `Settings → EPUB & Novel Reader` section (`SettingsEpubScreen`, searchable).**
+  - **Appearance & Typography:** Theme (`Day`, `Sepia`, `Calm`, `Night`, `OLED`), Font family (`Serif`, `Sans`, `Mono`), Text size (`13–26sp`), Line spacing (`1.30–2.10×`), Side margins (`16–48dp`), Alignment (`Justified`, `Left aligned`).
+  - **Navigation & Layout:** Reading layout (`Paginated`, `Continuous scroll`), Page-turn animation (`Curl`, `Slide`, `None`), Tap zone navigation (`Standard`, `One-handed right`, `Disabled`), independent volume-key page turns, and Keep screen on.
+  - **Comfort & Reset:** Default brightness (`Auto` / `1–100%`), Warmth night-light tint (`0–100%`), and **Reset EPUB reader defaults**.
+- Added `EpubReaderHtmlBuilderTest` unit tests for offline scheme/host filtering and virtual chapter URL encoding.
+
+### Removed
+- **Removed all external tracking services and UI** for a private, account-free app:
+  - Deleted AniList, MyAnimeList, Kitsu, Shikimori, Bangumi, and MangaUpdates trackers, APIs, interceptors, DTOs, brand icons, `TrackerManager`, `TrackPreferences`, and delayed sync jobs.
+  - Deleted `TrackLoginActivity` / `BaseOAuthLoginActivity` and removed all `mihon://*-auth` OAuth intent filters from `AndroidManifest.xml`.
+  - Removed Tracking Settings, manga tracking action button/sheet, library tracker filters & score sort, Stats Trackers card, reader auto-track updates, and backup tracking export/validation/restore hooks (keeping legacy SQLite `manga_sync` schema and `BackupTracking` decoding fields so upgrades and old backups stay compatible).
+  - Cleaned dead tracker lines from baseline/startup profiles.
+
 ## [v0.6.0-alpha.1] - 2026-12-26 (Pre-Alpha)
 ### Added
 - **Offline Google Play Books–style reflowable EPUB reader (pre-alpha).**
