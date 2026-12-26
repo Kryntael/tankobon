@@ -116,7 +116,7 @@ class GetApplicationReleaseTest {
     }
 
     @Test
-    fun `When now is before three days expect no new update`() = runTest {
+    fun `When now is before six hours expect no new update`() = runTest {
         every { preference.get() } returns Instant.now().toEpochMilli()
         every { preference.set(any()) }.answers { }
 
@@ -141,5 +141,17 @@ class GetApplicationReleaseTest {
 
         coVerify(exactly = 0) { releaseService.latest(any()) }
         result shouldBe GetApplicationRelease.Result.NoNewUpdate
+    }
+
+    @Test
+    fun `SemVer comparison handles patch downgrades and prereleases accurately`() {
+        (GetApplicationRelease.compareVersions("v0.5.9", "0.6.0") < 0) shouldBe true
+        (GetApplicationRelease.compareVersions("v0.6.0-alpha.3", "0.6.0-alpha.2") > 0) shouldBe true
+        (GetApplicationRelease.compareVersions("v0.6.0", "0.6.0-alpha.2") > 0) shouldBe true
+        (GetApplicationRelease.compareVersions("v0.6.0-alpha.9", "0.6.0") < 0) shouldBe true
+        (GetApplicationRelease.compareVersions("v0.6.0-alpha.2", "0.6.0-alpha.2") == 0) shouldBe true
+        (GetApplicationRelease.compareVersions("v0.6.1", "0.6.0-alpha.2") > 0) shouldBe true
+        GetApplicationRelease.isPrereleaseVersion("0.6.0-alpha.2") shouldBe true
+        GetApplicationRelease.isPrereleaseVersion("0.5.4") shouldBe false
     }
 }

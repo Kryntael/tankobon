@@ -4,7 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
- * Contains information about the latest release from GitHub.
+ * Contains information about a release from GitHub.
  */
 @Serializable
 data class GithubRelease(
@@ -16,6 +16,10 @@ data class GithubRelease(
     val releaseLink: String,
     @SerialName("assets")
     val assets: List<GitHubAsset>,
+    @SerialName("prerelease")
+    val isPrerelease: Boolean = false,
+    @SerialName("draft")
+    val isDraft: Boolean = false,
 )
 
 /**

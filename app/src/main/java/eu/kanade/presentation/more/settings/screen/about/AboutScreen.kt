@@ -176,7 +176,7 @@ object AboutScreen : Screen() {
                         LinkIcon(
                             label = "GitHub",
                             icon = CustomIcons.Github,
-                            url = "https://github.com/mednasserallah/tankobon",
+                            url = "https://github.com/Kryntael/tankobon",
                         )
                     }
                 }

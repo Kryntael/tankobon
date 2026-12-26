@@ -16,12 +16,24 @@ class ReleaseServiceImpl(
 ) : ReleaseService {
 
     override suspend fun latest(arguments: GetApplicationRelease.Arguments): Release? {
+        val trackPrereleases = GetApplicationRelease.isPrereleaseVersion(arguments.versionName)
         val release = with(json) {
-            networkService.client
-                .newCall(GET("https://api.github.com/repos/${arguments.repository}/releases/latest"))
-                .awaitSuccess()
-                .parseAs<GithubRelease>()
-        }
+            if (trackPrereleases) {
+                networkService.client
+                    .newCall(GET("https://api.github.com/repos/${arguments.repository}/releases?per_page=10"))
+                    .awaitSuccess()
+                    .parseAs<List<GithubRelease>>()
+                    .filterNot { it.isDraft || it.assets.isEmpty() }
+                    .maxWithOrNull { a, b ->
+                        GetApplicationRelease.compareVersions(a.version, b.version)
+                    }
+            } else {
+                networkService.client
+                    .newCall(GET("https://api.github.com/repos/${arguments.repository}/releases/latest"))
+                    .awaitSuccess()
+                    .parseAs<GithubRelease>()
+            }
+        } ?: return null
 
         val downloadLink = getDownloadLink(release = release, isFoss = arguments.isFoss) ?: return null
 
@@ -36,12 +48,16 @@ class ReleaseServiceImpl(
     }
 
     private fun getDownloadLink(release: GithubRelease, isFoss: Boolean): String? {
-        val map = release.assets.associate { asset ->
-            BUILD_TYPES.find { "-$it" in asset.name } to asset.downloadLink
-        }
+        val map = release.assets
+            .filter { it.name.endsWith(".apk", ignoreCase = true) }
+            .associate { asset ->
+                BUILD_TYPES.find { "-$it" in asset.name } to asset.downloadLink
+            }
 
         return if (!isFoss) {
-            map[Build.SUPPORTED_ABIS[0]] ?: map[null]
+            Build.SUPPORTED_ABIS.firstNotNullOfOrNull { abi -> map[abi] }
+                ?: map["universal"]
+                ?: map[null]
         } else {
             map[FOSS]
         }
@@ -49,7 +65,7 @@ class ReleaseServiceImpl(
 
     companion object {
         private const val FOSS = "foss"
-        private val BUILD_TYPES = listOf(FOSS, "arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+        private val BUILD_TYPES = listOf(FOSS, "arm64-v8a", "armeabi-v7a", "x86_64", "x86", "universal")
 
         /**
          * Regular expression that matches a mention to a valid GitHub username, like it's
