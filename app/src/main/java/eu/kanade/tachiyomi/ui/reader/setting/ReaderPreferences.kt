@@ -197,6 +197,34 @@ class ReaderPreferences(
 
     // endregion
 
+    // region EPUB Reflowable Reader (Pre-Alpha)
+
+    val epubTheme: Preference<Int> = preferenceStore.getInt("pref_epub_theme", 1)
+
+    val epubFontFamily: Preference<String> = preferenceStore.getString("pref_epub_font_family", "serif")
+
+    val epubFontSizeSp: Preference<Int> = preferenceStore.getInt("pref_epub_font_size_sp", 18)
+
+    val epubLineHeight: Preference<Float> = preferenceStore.getFloat("pref_epub_line_height", 1.65f)
+
+    val epubMarginDp: Preference<Int> = preferenceStore.getInt("pref_epub_margin_dp", 24)
+
+    val epubTextAlign: Preference<String> = preferenceStore.getString("pref_epub_text_align", "justify")
+
+    val epubPageMode: Preference<String> = preferenceStore.getString("pref_epub_page_mode", "paginated")
+
+    val epubPageAnim: Preference<String> = preferenceStore.getString("pref_epub_page_anim", "curl")
+
+    val epubWarmth: Preference<Float> = preferenceStore.getFloat("pref_epub_warmth", 0f)
+
+    val epubBrightness: Preference<Float> = preferenceStore.getFloat("pref_epub_brightness", 0f)
+
+    val epubPositionsJson: Preference<String> = preferenceStore.getString("pref_epub_positions_json", "{}")
+
+    val epubBookmarksJson: Preference<String> = preferenceStore.getString("pref_epub_bookmarks_json", "{}")
+
+    // endregion
+
     enum class PageTurnAnimation(val titleRes: StringResource) {
         NONE(MR.strings.page_turn_animation_none),
         SLIDE(MR.strings.page_turn_animation_slide),

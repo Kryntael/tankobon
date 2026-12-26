@@ -10,6 +10,24 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - `Fixed` - for any bug fixes.
 - `Other` - for technical stuff.
 
+## [v0.6.0-alpha.1] - 2026-12-26 (Pre-Alpha)
+### Added
+- **Offline Google Play Books–style reflowable EPUB reader (pre-alpha).**
+  - Automatic routing for text-heavy local `.epub` books/light novels into the new `EpubReaderActivity`, while keeping image-only manga EPUBs, CBZ/CBR/PDF, and Webtoon modes untouched.
+  - **5 reading themes:** Day, Sepia, Calm, Night, and OLED with matched system bar contrast.
+  - **Typography & layout (`Aa` sheet):** Serif/Sans/Mono fonts, adjustable font size (`13–26sp`), line spacing (`1.3–2.1`), margins (`16–48dp`), Justify/Left alignment, screen brightness override, and a Warmth night-light tint overlay.
+  - **Page-turn modes:** Paginated **Curl**, paginated **Slide**, and continuous **Scroll**, with left/right tap zones, swipe tracking, center chrome toggle, and optional volume-key navigation.
+  - **Contents & Bookmarks sheet:** EPUB 3 `nav.xhtml` and EPUB 2 `toc.ncx` table of contents (with heading/filename fallback) plus per-book saved bookmarks with snippets.
+  - **In-book Search:** Fast case-insensitive search across all chapters with snippets and jump-to-match yellow highlighting.
+  - **Read as Images fallback:** Top-bar toggle to open any EPUB in Tankobon's classic image/page-curl reader (`force_image_mode`).
+  - **100% offline & private:** Local EPUB assets are served via a virtual origin (`https://epub.tankobon.local/`) with external network requests and embedded EPUB scripts blocked.
+  - **R8 safety:** Added ProGuard keep rule for `@android.webkit.JavascriptInterface` on the `TankobonEpub` bridge.
+
+### Fixed
+- **EPUB reader previously ignored all text and only loaded images.** `EpubPageLoader` only extracted `<img>`/`<image>` tags via `getImagesFromPages()`. Upgraded `EpubReader` with pure-JVM `EpubParser` (reflowable text detection, URL-decoding preserving literal `+`, `#fragment`/`?query` stripping, safe normalized path lookup, EPUB metadata/cover/TOC parsing, and single-pass `ArchiveReader.readAllEntries()` caching).
+- **Removed force-unwraps (`!!`) in `EpubPageLoader`** so missing or malformed image entries fail safely instead of crashing.
+- Added JVM unit tests in `EpubParserTest` covering reflowable text vs. image-only manga detection, EPUB 3 nav, EPUB 2 NCX, URL-encoded paths, and fragment handling.
+
 ## [v0.5.4] - 2026-12-25
 ### Fixed
 - **Page curl: eliminated white margin flash when turning from a landscape spread to a taller white page.** Kept `frontBitmap` opaque with `frontBgColor` outside the artwork and left `frontMesh` unclipped so the taller `under` page can never shine through top/bottom margins at turn start.

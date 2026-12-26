@@ -1,136 +1,98 @@
 package mihon.core.archive
 
-import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
-import org.jsoup.parser.Parser
+import java.io.ByteArrayInputStream
 import java.io.Closeable
-import java.io.File
 import java.io.InputStream
+import java.nio.charset.StandardCharsets
 
 /**
- * Wrapper over ArchiveReader to load files in epub format.
+ * Wrapper over ArchiveReader to load files, metadata, TOC, and images from epub format.
  */
 class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
 
+    private val entryNames: Set<String> by lazy {
+        reader.useEntries { entries ->
+            entries.filter { it.isFile }.map { it.name }.toSet()
+        }
+    }
+
+    private var cachedEntries: Map<String, ByteArray>? = null
+
+    private val parser: EpubParser by lazy {
+        EpubParser(
+            entryNames = entryNames,
+            openStream = { name -> openRawEntry(name) },
+        )
+    }
+
     /**
-     * Path separator used by this epub.
+     * Preloads archive entries in one linear pass for fast offline WebView chapter and asset serving.
      */
-    private val pathSeparator = getPathSeparator()
+    fun preloadEntries(
+        maxTotalBytes: Long = ArchiveReader.DEFAULT_MAX_TOTAL_BYTES,
+        maxEntryBytes: Long = ArchiveReader.DEFAULT_MAX_ENTRY_BYTES,
+    ) {
+        if (cachedEntries == null) {
+            cachedEntries = reader.readAllEntries(maxTotalBytes, maxEntryBytes)
+        }
+    }
 
     /**
      * Returns an input stream for reading the contents of the specified zip file entry.
+     * Supports URL-encoded, fragment-bearing, or normalized paths.
      */
     fun getInputStream(entryName: String): InputStream? {
+        val resolved = parser.resolveEntryName(entryName) ?: entryName
+        return openRawEntry(resolved)
+    }
+
+    private fun openRawEntry(entryName: String): InputStream? {
+        cachedEntries?.get(entryName)?.let { return ByteArrayInputStream(it) }
         return reader.getInputStream(entryName)
     }
+
+    fun readEntryBytes(entryName: String): ByteArray? {
+        val resolved = parser.resolveEntryName(entryName) ?: return null
+        cachedEntries?.get(resolved)?.let { return it }
+        return reader.getInputStream(resolved)?.use { it.readBytes() }
+    }
+
+    fun readTextEntry(entryName: String): String? {
+        val bytes = readEntryBytes(entryName) ?: return null
+        return String(bytes, StandardCharsets.UTF_8)
+    }
+
+    fun resolveEntryName(rawPath: String): String? = parser.resolveEntryName(rawPath)
+
+    fun listEntryNames(): Set<String> = entryNames
+
+    /**
+     * Returns true when this EPUB contains substantial reflowable text across its opening spine items,
+     * distinguishing books/light novels from image-only manga EPUBs.
+     */
+    fun isReflowableTextEpub(): Boolean = parser.isReflowableTextEpub()
+
+    /**
+     * Returns parsed OPF metadata, cover image path, ordered spine items, and table of contents.
+     */
+    fun getBookMetadata(): EpubBookMetadata = parser.getBookMetadata()
 
     /**
      * Returns the path of all the images found in the epub file.
      */
-    fun getImagesFromPages(): List<String> {
-        val ref = getPackageHref()
-        val doc = getPackageDocument(ref)
-        val pages = getPagesFromDocument(doc)
-        return getImagesFromPages(pages, ref)
-    }
+    fun getImagesFromPages(): List<String> = parser.getImagesFromPages()
 
     /**
      * Returns the path to the package document.
      */
-    fun getPackageHref(): String {
-        val meta = getInputStream(resolveZipPath("META-INF", "container.xml"))
-        if (meta != null) {
-            val metaDoc = meta.use { Jsoup.parse(it, null, "", Parser.xmlParser()) }
-            val path = metaDoc.getElementsByTag("rootfile").first()?.attr("full-path")
-            if (path != null) {
-                return path
-            }
-        }
-        return resolveZipPath("OEBPS", "content.opf")
-    }
+    fun getPackageHref(): String = parser.getPackageHref()
 
     /**
      * Returns the package document where all the files are listed.
      */
     fun getPackageDocument(ref: String): Document {
-        return getInputStream(ref)!!.use { Jsoup.parse(it, null, "", Parser.xmlParser()) }
-    }
-
-    /**
-     * Returns all the pages from the epub.
-     */
-    private fun getPagesFromDocument(document: Document): List<String> {
-        val pages = document.select("manifest > item")
-            .filter { node -> "application/xhtml+xml" == node.attr("media-type") }
-            .associateBy { it.attr("id") }
-
-        val spine = document.select("spine > itemref").map { it.attr("idref") }
-        return spine.mapNotNull { pages[it] }.map { it.attr("href") }
-    }
-
-    /**
-     * Returns all the images contained in every page from the epub.
-     */
-    private fun getImagesFromPages(pages: List<String>, packageHref: String): List<String> {
-        val result = mutableListOf<String>()
-        val basePath = getParentDirectory(packageHref)
-        pages.forEach { page ->
-            val entryPath = resolveZipPath(basePath, page)
-            val document = getInputStream(entryPath)!!.use { Jsoup.parse(it, null, "") }
-            val imageBasePath = getParentDirectory(entryPath)
-
-            document.allElements.forEach {
-                when (it.tagName()) {
-                    "img" -> result.add(resolveZipPath(imageBasePath, it.attr("src")))
-                    "image" -> result.add(resolveZipPath(imageBasePath, it.attr("xlink:href")))
-                }
-            }
-        }
-
-        return result
-    }
-
-    /**
-     * Returns the path separator used by the epub file.
-     */
-    private fun getPathSeparator(): String {
-        val meta = getInputStream("META-INF\\container.xml")
-        return if (meta != null) {
-            meta.close()
-            "\\"
-        } else {
-            "/"
-        }
-    }
-
-    /**
-     * Resolves a zip path from base and relative components and a path separator.
-     */
-    private fun resolveZipPath(basePath: String, relativePath: String): String {
-        if (relativePath.startsWith(pathSeparator)) {
-            // Path is absolute, so return as-is.
-            return relativePath
-        }
-
-        var fixedBasePath = basePath.replace(pathSeparator, File.separator)
-        if (!fixedBasePath.startsWith(File.separator)) {
-            fixedBasePath = "${File.separator}$fixedBasePath"
-        }
-
-        val fixedRelativePath = relativePath.replace(pathSeparator, File.separator)
-        val resolvedPath = File(fixedBasePath, fixedRelativePath).canonicalPath
-        return resolvedPath.replace(File.separator, pathSeparator).substring(1)
-    }
-
-    /**
-     * Gets the parent directory of a path.
-     */
-    private fun getParentDirectory(path: String): String {
-        val separatorIndex = path.lastIndexOf(pathSeparator)
-        return if (separatorIndex >= 0) {
-            path.substring(0, separatorIndex)
-        } else {
-            ""
-        }
+        return parser.getPackageDocument(ref)
+            ?: throw IllegalStateException("Package document not found: $ref")
     }
 }

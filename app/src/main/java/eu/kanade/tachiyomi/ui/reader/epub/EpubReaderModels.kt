@@ -1,0 +1,779 @@
+package eu.kanade.tachiyomi.ui.reader.epub
+
+import androidx.compose.ui.graphics.Color
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
+import java.util.Locale
+
+@Serializable
+data class EpubReadingPosition(
+    val chapterIndex: Int = 0,
+    val ratio: Float = 0f,
+)
+
+@Serializable
+data class EpubBookmark(
+    val id: String,
+    val chapterIndex: Int,
+    val chapterTitle: String,
+    val ratio: Float,
+    val snippet: String,
+    val createdAt: Long,
+)
+
+data class EpubSearchResult(
+    val chapterIndex: Int,
+    val chapterTitle: String,
+    val occurrenceInChapter: Int,
+    val snippet: String,
+    val query: String,
+)
+
+enum class EpubTheme(
+    val id: Int,
+    val label: String,
+    val bgHex: String,
+    val fgHex: String,
+    val mutedHex: String,
+    val surfaceHex: String,
+    val accentHex: String,
+    val isDark: Boolean,
+) {
+    DAY(0, "Day", "#FFFFFF", "#1F2024", "#666B75", "#F3F4F6", "#1A73E8", false),
+    SEPIA(1, "Sepia", "#F6EEDF", "#2C241B", "#6F6253", "#EDE1CC", "#8D5A2B", false),
+    CALM(2, "Calm", "#E9E3D5", "#292622", "#6A645B", "#DED6C5", "#6B5B45", false),
+    NIGHT(3, "Night", "#1C1D21", "#DADCE0", "#9AA0A6", "#272930", "#8AB4F8", true),
+    OLED(4, "OLED", "#000000", "#C8CCD2", "#7C828D", "#121317", "#8AB4F8", true),
+    ;
+
+    val bgColor: Color get() = Color(android.graphics.Color.parseColor(bgHex))
+    val fgColor: Color get() = Color(android.graphics.Color.parseColor(fgHex))
+    val mutedColor: Color get() = Color(android.graphics.Color.parseColor(mutedHex))
+    val surfaceColor: Color get() = Color(android.graphics.Color.parseColor(surfaceHex))
+    val accentColor: Color get() = Color(android.graphics.Color.parseColor(accentHex))
+
+    companion object {
+        fun fromId(id: Int): EpubTheme = entries.firstOrNull { it.id == id } ?: SEPIA
+    }
+}
+
+enum class EpubFontFamily(val key: String, val label: String, val cssValue: String) {
+    SERIF("serif", "Serif", "\"Noto Serif\", Georgia, Cambria, \"Times New Roman\", serif"),
+    SANS("sans", "Sans", "\"Noto Sans\", Roboto, -apple-system, BlinkMacSystemFont, sans-serif"),
+    MONO("mono", "Mono", "\"Noto Sans Mono\", ui-monospace, \"Courier New\", monospace"),
+    ;
+
+    companion object {
+        fun fromKey(key: String): EpubFontFamily = entries.firstOrNull { it.key == key } ?: SERIF
+    }
+}
+
+data class EpubRenderOptions(
+    val theme: EpubTheme,
+    val fontFamily: EpubFontFamily,
+    val fontSizeSp: Int,
+    val lineHeight: Float,
+    val marginDp: Int,
+    val textAlign: String,
+    val pageMode: String,
+    val pageAnim: String,
+) {
+    fun toJsObject(): String {
+        return json.encodeToString(
+            JsOptions(
+                bg = theme.bgHex,
+                fg = theme.fgHex,
+                muted = theme.mutedHex,
+                accent = theme.accentHex,
+                fontFamily = fontFamily.cssValue,
+                fontSize = fontSizeSp.coerceIn(13, 28),
+                lineHeight = lineHeight.coerceIn(1.25f, 2.2f),
+                margin = marginDp.coerceIn(12, 56),
+                textAlign = if (textAlign == "left") "left" else "justify",
+                pageMode = if (pageMode == "scroll") "scroll" else "paginated",
+                pageAnim = when (pageAnim) {
+                    "slide" -> "slide"
+                    "none" -> "none"
+                    else -> "curl"
+                },
+            ),
+        )
+    }
+
+    @Serializable
+    private data class JsOptions(
+        val bg: String,
+        val fg: String,
+        val muted: String,
+        val accent: String,
+        val fontFamily: String,
+        val fontSize: Int,
+        val lineHeight: Float,
+        val margin: Int,
+        val textAlign: String,
+        val pageMode: String,
+        val pageAnim: String,
+    )
+
+    companion object {
+        private val json = Json { encodeDefaults = true }
+    }
+}
+
+object EpubReaderHtmlBuilder {
+    const val VIRTUAL_HOST = "epub.tankobon.local"
+    const val VIRTUAL_ORIGIN = "https://$VIRTUAL_HOST"
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun mimeTypeFor(entryPath: String): String {
+        return when (entryPath.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
+            "xhtml" -> "application/xhtml+xml"
+            "html", "htm" -> "text/html"
+            "css" -> "text/css"
+            "svg" -> "image/svg+xml"
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "bmp" -> "image/bmp"
+            "avif" -> "image/avif"
+            "woff" -> "font/woff"
+            "woff2" -> "font/woff2"
+            "ttf" -> "font/ttf"
+            "otf" -> "font/otf"
+            "xml", "ncx", "opf" -> "application/xml"
+            else -> "application/octet-stream"
+        }
+    }
+
+    fun isTextMime(mime: String): Boolean {
+        return mime.startsWith("text/") ||
+            mime == "application/xhtml+xml" ||
+            mime == "application/xml" ||
+            mime == "image/svg+xml"
+    }
+
+    /**
+     * Wraps an EPUB chapter's HTML body with safe styling, Google Play Books typography rules,
+     * CSS multi-column pagination, smooth curl/slide transitions, search highlight support,
+     * and the TankobonEpub JS bridge. Untrusted scripts inside the EPUB are stripped.
+     */
+    fun buildChapterHtml(
+        rawXhtml: String,
+        chapterEntryPath: String,
+        options: EpubRenderOptions,
+        initialRatio: Float,
+        initialFragment: String?,
+        searchQuery: String?,
+        searchOccurrence: Int,
+        topInsetDp: Int,
+        bottomInsetDp: Int,
+    ): String {
+        val doc: Document = Jsoup.parse(rawXhtml)
+        // Strip untrusted scripts and inline event handlers for strict offline privacy/security.
+        doc.select("script, iframe, object, embed, form").remove()
+        doc.allElements.forEach { el ->
+            val attrsToRemove = el.attributes().mapNotNull { attr ->
+                if (attr.key.startsWith("on", ignoreCase = true)) attr.key else null
+            }
+            attrsToRemove.forEach(el::removeAttr)
+        }
+
+        // Preserve original <link rel="stylesheet"> references (served through virtual host)
+        // while keeping our reader overrides last so user theme/font always win.
+        val headStyles = doc.select("head link[rel=stylesheet]").joinToString("\n") { it.outerHtml() }
+        val inlineStyles = doc.select("head style").joinToString("\n") { "<style>${it.data()}</style>" }
+        val bodyHtml = doc.body()?.html().orEmpty()
+        val entryDir = chapterEntryPath.substringBeforeLast('/', "")
+        val baseHref = if (entryDir.isEmpty()) "$VIRTUAL_ORIGIN/" else "$VIRTUAL_ORIGIN/$entryDir/"
+
+        val initPayload = json.encodeToString(
+            InitPayload(
+                ratio = initialRatio.coerceIn(0f, 1f),
+                fragment = initialFragment,
+                searchQuery = searchQuery,
+                searchOccurrence = searchOccurrence,
+                topInset = (topInsetDp + 34).coerceAtLeast(38),
+                bottomInset = (bottomInsetDp + 34).coerceAtLeast(38),
+            ),
+        )
+        val optionsJson = options.toJsObject()
+
+        return """
+            <!DOCTYPE html>
+            <html>
+            <head>
+              <meta charset="utf-8" />
+              <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+              <base href="${escapeHtmlAttr(baseHref)}" />
+              $headStyles
+              $inlineStyles
+              <style id="tb-base-style">
+                :root {
+                  --tb-bg: ${options.theme.bgHex};
+                  --tb-fg: ${options.theme.fgHex};
+                  --tb-muted: ${options.theme.mutedHex};
+                  --tb-accent: ${options.theme.accentHex};
+                  --tb-font: ${options.fontFamily.cssValue};
+                  --tb-size: ${options.fontSizeSp}px;
+                  --tb-lh: ${options.lineHeight};
+                  --tb-margin: ${options.marginDp}px;
+                  --tb-align: ${if (options.textAlign == "left") "left" else "justify"};
+                  --tb-top: ${(topInsetDp + 34).coerceAtLeast(38)}px;
+                  --tb-bottom: ${(bottomInsetDp + 34).coerceAtLeast(38)}px;
+                }
+                * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+                html, body {
+                  margin: 0 !important;
+                  padding: 0 !important;
+                  width: 100%;
+                  background: var(--tb-bg) !important;
+                  color: var(--tb-fg) !important;
+                  font-family: var(--tb-font) !important;
+                  font-size: var(--tb-size) !important;
+                  line-height: var(--tb-lh) !important;
+                  text-rendering: optimizeLegibility;
+                  -webkit-font-smoothing: antialiased;
+                }
+                body.tb-paginated {
+                  height: 100vh;
+                  overflow: hidden;
+                  overscroll-behavior: none;
+                }
+                body.tb-scroll {
+                  height: auto;
+                  overflow-x: hidden;
+                  overflow-y: auto;
+                }
+                #tb-viewport {
+                  position: relative;
+                  width: 100vw;
+                  background: var(--tb-bg);
+                  perspective: 1600px;
+                }
+                body.tb-paginated #tb-viewport {
+                  height: 100vh;
+                  overflow: hidden;
+                  padding-top: var(--tb-top);
+                  padding-bottom: var(--tb-bottom);
+                }
+                body.tb-scroll #tb-viewport {
+                  min-height: 100vh;
+                  padding: var(--tb-top) var(--tb-margin) var(--tb-bottom) var(--tb-margin);
+                }
+                #tb-content {
+                  color: var(--tb-fg) !important;
+                  background: transparent !important;
+                  font-family: var(--tb-font) !important;
+                  font-size: var(--tb-size) !important;
+                  line-height: var(--tb-lh) !important;
+                  text-align: var(--tb-align);
+                  word-wrap: break-word;
+                  overflow-wrap: break-word;
+                  transform-origin: left center;
+                  will-change: transform, opacity;
+                }
+                body.tb-paginated #tb-content {
+                  height: calc(100vh - var(--tb-top) - var(--tb-bottom));
+                  padding-left: var(--tb-margin);
+                  padding-right: var(--tb-margin);
+                  column-fill: auto;
+                }
+                #tb-content p, #tb-content div, #tb-content span, #tb-content li,
+                #tb-content blockquote, #tb-content dd, #tb-content dt {
+                  color: inherit !important;
+                  background: transparent !important;
+                  font-family: inherit !important;
+                  font-size: inherit;
+                  line-height: inherit !important;
+                }
+                #tb-content p {
+                  margin: 0 0 0.85em 0;
+                  orphans: 2;
+                  widows: 2;
+                }
+                #tb-content h1, #tb-content h2, #tb-content h3, #tb-content h4 {
+                  color: var(--tb-fg) !important;
+                  font-family: var(--tb-font) !important;
+                  line-height: 1.25 !important;
+                  break-after: avoid;
+                  page-break-after: avoid;
+                  margin: 0.7em 0 0.6em 0;
+                }
+                #tb-content h1 { font-size: 1.55em; }
+                #tb-content h2 { font-size: 1.3em; }
+                #tb-content h3 { font-size: 1.15em; }
+                #tb-content a { color: var(--tb-accent) !important; text-decoration: none; }
+                #tb-content blockquote {
+                  border-left: 3px solid var(--tb-accent);
+                  padding-left: 0.9em;
+                  margin: 0.9em 0;
+                  color: var(--tb-muted) !important;
+                  font-style: italic;
+                }
+                #tb-content img, #tb-content svg, #tb-content figure {
+                  max-width: 100% !important;
+                  height: auto !important;
+                  display: block;
+                  margin: 0.8em auto;
+                  break-inside: avoid;
+                  page-break-inside: avoid;
+                  object-fit: contain;
+                }
+                body.tb-paginated #tb-content img,
+                body.tb-paginated #tb-content svg {
+                  max-height: calc(100vh - var(--tb-top) - var(--tb-bottom) - 18px) !important;
+                }
+                #tb-curl-shade {
+                  pointer-events: none;
+                  position: fixed;
+                  top: 0;
+                  bottom: 0;
+                  right: 0;
+                  width: 100vw;
+                  opacity: 0;
+                  z-index: 20;
+                  background: linear-gradient(
+                    90deg,
+                    rgba(0,0,0,0) 0%,
+                    rgba(0,0,0,0.08) 42%,
+                    rgba(0,0,0,0.22) 50%,
+                    rgba(255,255,255,0.12) 54%,
+                    rgba(0,0,0,0) 72%
+                  );
+                }
+                mark.tb-search-hit {
+                  background: rgba(255, 213, 79, 0.55);
+                  color: #111111 !important;
+                  border-radius: 3px;
+                  padding: 0 2px;
+                }
+                mark.tb-search-hit.tb-search-active {
+                  background: #FFB300;
+                  color: #111111 !important;
+                  box-shadow: 0 0 0 2px rgba(255, 179, 0, 0.35);
+                }
+              </style>
+            </head>
+            <body>
+              <div id="tb-viewport">
+                <div id="tb-content">$bodyHtml</div>
+              </div>
+              <div id="tb-curl-shade"></div>
+              <script>
+                (function() {
+                  var opts = $optionsJson;
+                  var init = $initPayload;
+                  var content = document.getElementById('tb-content');
+                  var viewport = document.getElementById('tb-viewport');
+                  var shade = document.getElementById('tb-curl-shade');
+                  var pageIndex = 0;
+                  var totalPages = 1;
+                  var touchStartX = 0;
+                  var touchStartY = 0;
+                  var touchStartTime = 0;
+                  var dragging = false;
+                  var dragDeltaX = 0;
+                  var animating = false;
+                  var lastReportedRatio = -1;
+
+                  function bridge() {
+                    return window.TankobonEpub;
+                  }
+
+                  function reportState() {
+                    var b = bridge();
+                    if (!b) return;
+                    if (opts.pageMode === 'scroll') {
+                      var maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+                      var ratio = maxScroll > 0 ? Math.min(1, Math.max(0, window.scrollY / maxScroll)) : 0;
+                      var estPages = Math.max(1, Math.ceil(document.documentElement.scrollHeight / Math.max(1, window.innerHeight)));
+                      var estPage = Math.min(estPages - 1, Math.round(ratio * (estPages - 1)));
+                      b.onPageState(estPage, estPages, ratio, snippetAtViewport());
+                    } else {
+                      var ratio = totalPages > 1 ? pageIndex / (totalPages - 1) : 0;
+                      b.onPageState(pageIndex, totalPages, ratio, snippetAtViewport());
+                    }
+                  }
+
+                  function snippetAtViewport() {
+                    try {
+                      var x = Math.min(window.innerWidth - 20, Math.max(20, opts.margin + 12));
+                      var y = Math.min(window.innerHeight - 20, Math.max(20, init.topInset + 24));
+                      var range = null;
+                      if (document.caretRangeFromPoint) {
+                        range = document.caretRangeFromPoint(x, y);
+                      }
+                      if (range && range.startContainer && range.startContainer.textContent) {
+                        var txt = range.startContainer.textContent.replace(/\s+/g, ' ').trim();
+                        if (txt.length > 0) return txt.slice(0, 96);
+                      }
+                      var fallback = (content.innerText || '').replace(/\s+/g, ' ').trim();
+                      return fallback.slice(0, 96);
+                    } catch (e) {
+                      return '';
+                    }
+                  }
+
+                  function applyVars() {
+                    var root = document.documentElement.style;
+                    root.setProperty('--tb-bg', opts.bg);
+                    root.setProperty('--tb-fg', opts.fg);
+                    root.setProperty('--tb-muted', opts.muted);
+                    root.setProperty('--tb-accent', opts.accent);
+                    root.setProperty('--tb-font', opts.fontFamily);
+                    root.setProperty('--tb-size', opts.fontSize + 'px');
+                    root.setProperty('--tb-lh', String(opts.lineHeight));
+                    root.setProperty('--tb-margin', opts.margin + 'px');
+                    root.setProperty('--tb-align', opts.textAlign);
+                    root.setProperty('--tb-top', init.topInset + 'px');
+                    root.setProperty('--tb-bottom', init.bottomInset + 'px');
+
+                    if (opts.pageMode === 'scroll') {
+                      document.body.className = 'tb-scroll';
+                      content.style.columnWidth = '';
+                      content.style.columnGap = '';
+                      content.style.transform = '';
+                      content.style.transition = '';
+                      content.style.opacity = '1';
+                    } else {
+                      document.body.className = 'tb-paginated';
+                      var vw = Math.max(1, window.innerWidth);
+                      var colW = Math.max(120, vw - opts.margin * 2);
+                      content.style.columnWidth = colW + 'px';
+                      content.style.webkitColumnWidth = colW + 'px';
+                      content.style.columnGap = (opts.margin * 2) + 'px';
+                      content.style.webkitColumnGap = (opts.margin * 2) + 'px';
+                      content.style.height = Math.max(100, window.innerHeight - init.topInset - init.bottomInset) + 'px';
+                    }
+                  }
+
+                  function computeTotalPages() {
+                    var vw = Math.max(1, window.innerWidth);
+                    // Read scrollWidth after column layout settles.
+                    var sw = content.scrollWidth || vw;
+                    return Math.max(1, Math.round((sw + 1) / vw));
+                  }
+
+                  function applyTransform(idx, animate, direction) {
+                    var vw = Math.max(1, window.innerWidth);
+                    var targetX = -idx * vw;
+                    if (!animate || opts.pageAnim === 'none') {
+                      content.style.transition = 'none';
+                      content.style.transform = 'translate3d(' + targetX + 'px, 0, 0)';
+                      content.style.opacity = '1';
+                      shade.style.transition = 'none';
+                      shade.style.opacity = '0';
+                      return;
+                    }
+                    animating = true;
+                    if (opts.pageAnim === 'curl') {
+                      var sweepFrom = direction >= 0 ? 'translate3d(42%,0,0)' : 'translate3d(-42%,0,0)';
+                      var sweepTo = direction >= 0 ? 'translate3d(-65%,0,0)' : 'translate3d(65%,0,0)';
+                      shade.style.transition = 'none';
+                      shade.style.transform = sweepFrom;
+                      shade.style.opacity = '0.92';
+                      content.style.transition = 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease';
+                      content.style.opacity = '0.96';
+                      content.style.transform = 'translate3d(' + targetX + 'px, 0, 0)';
+                      requestAnimationFrame(function() {
+                        shade.style.transition = 'transform 360ms cubic-bezier(0.22, 1, 0.36, 1), opacity 360ms ease';
+                        shade.style.transform = sweepTo;
+                        shade.style.opacity = '0';
+                      });
+                      setTimeout(function() {
+                        content.style.opacity = '1';
+                        animating = false;
+                      }, 370);
+                    } else {
+                      content.style.transition = 'transform 260ms cubic-bezier(0.25, 0.9, 0.32, 1)';
+                      content.style.transform = 'translate3d(' + targetX + 'px, 0, 0)';
+                      setTimeout(function() { animating = false; }, 270);
+                    }
+                  }
+
+                  function layout(preserveRatio, jumpRatio) {
+                    applyVars();
+                    if (opts.pageMode === 'scroll') {
+                      totalPages = 1;
+                      if (typeof jumpRatio === 'number') {
+                        var maxS = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+                        window.scrollTo(0, jumpRatio * maxS);
+                      }
+                      reportState();
+                      return;
+                    }
+                    var ratio = typeof jumpRatio === 'number'
+                      ? jumpRatio
+                      : (preserveRatio && totalPages > 1 ? pageIndex / (totalPages - 1) : 0);
+                    void content.offsetHeight;
+                    totalPages = computeTotalPages();
+                    pageIndex = Math.max(0, Math.min(totalPages - 1, Math.round(ratio * (totalPages - 1))));
+                    applyTransform(pageIndex, false, 0);
+                    reportState();
+                  }
+
+                  function goToPage(idx, animate) {
+                    if (opts.pageMode === 'scroll') return;
+                    var dir = idx >= pageIndex ? 1 : -1;
+                    pageIndex = Math.max(0, Math.min(totalPages - 1, idx));
+                    applyTransform(pageIndex, animate !== false, dir);
+                    reportState();
+                  }
+
+                  function nextPage() {
+                    if (opts.pageMode === 'scroll') {
+                      window.scrollBy({ top: Math.round(window.innerHeight * 0.85), behavior: 'smooth' });
+                      return;
+                    }
+                    if (pageIndex + 1 < totalPages) {
+                      goToPage(pageIndex + 1, true);
+                    } else if (bridge()) {
+                      bridge().onRequestNextChapter();
+                    }
+                  }
+
+                  function prevPage() {
+                    if (opts.pageMode === 'scroll') {
+                      window.scrollBy({ top: -Math.round(window.innerHeight * 0.85), behavior: 'smooth' });
+                      return;
+                    }
+                    if (pageIndex > 0) {
+                      goToPage(pageIndex - 1, true);
+                    } else if (bridge()) {
+                      bridge().onRequestPrevChapter();
+                    }
+                  }
+
+                  function clearSearchMarks() {
+                    var marks = content.querySelectorAll('mark.tb-search-hit');
+                    for (var i = 0; i < marks.length; i++) {
+                      var m = marks[i];
+                      var p = m.parentNode;
+                      if (p) {
+                        p.replaceChild(document.createTextNode(m.textContent), m);
+                        p.normalize();
+                      }
+                    }
+                  }
+
+                  function highlightAndJump(query, occurrence) {
+                    clearSearchMarks();
+                    if (!query || !query.trim()) return;
+                    var needle = query.toLowerCase();
+                    var hits = [];
+                    var walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT, null);
+                    var nodes = [];
+                    var n;
+                    while ((n = walker.nextNode())) {
+                      if (n.nodeValue && n.nodeValue.toLowerCase().indexOf(needle) !== -1) {
+                        nodes.push(n);
+                      }
+                    }
+                    nodes.forEach(function(node) {
+                      var text = node.nodeValue;
+                      var lower = text.toLowerCase();
+                      var pos = 0;
+                      var idx;
+                      var frag = document.createDocumentFragment();
+                      while ((idx = lower.indexOf(needle, pos)) !== -1) {
+                        if (idx > pos) frag.appendChild(document.createTextNode(text.slice(pos, idx)));
+                        var mark = document.createElement('mark');
+                        mark.className = 'tb-search-hit';
+                        mark.textContent = text.slice(idx, idx + query.length);
+                        frag.appendChild(mark);
+                        hits.push(mark);
+                        pos = idx + query.length;
+                      }
+                      if (pos < text.length) frag.appendChild(document.createTextNode(text.slice(pos)));
+                      if (node.parentNode) node.parentNode.replaceChild(frag, node);
+                    });
+                    if (hits.length === 0) return;
+                    var target = hits[Math.max(0, Math.min(hits.length - 1, occurrence || 0))];
+                    target.classList.add('tb-search-active');
+                    scrollToElement(target);
+                  }
+
+                  function scrollToElement(el) {
+                    if (!el) return;
+                    if (opts.pageMode === 'scroll') {
+                      el.scrollIntoView({ behavior: 'auto', block: 'center' });
+                      setTimeout(reportState, 80);
+                      return;
+                    }
+                    var vw = Math.max(1, window.innerWidth);
+                    var curX = -pageIndex * vw;
+                    var rect = el.getBoundingClientRect();
+                    var absoluteX = rect.left - curX;
+                    var targetIdx = Math.max(0, Math.min(totalPages - 1, Math.floor(absoluteX / vw)));
+                    goToPage(targetIdx, false);
+                  }
+
+                  function hasSelection() {
+                    var sel = window.getSelection();
+                    return sel && sel.toString && sel.toString().trim().length > 0;
+                  }
+
+                  viewport.addEventListener('touchstart', function(e) {
+                    if (e.touches.length !== 1) return;
+                    touchStartX = e.touches[0].clientX;
+                    touchStartY = e.touches[0].clientY;
+                    touchStartTime = Date.now();
+                    dragging = false;
+                    dragDeltaX = 0;
+                  }, { passive: true });
+
+                  viewport.addEventListener('touchmove', function(e) {
+                    if (opts.pageMode !== 'paginated' || e.touches.length !== 1 || animating) return;
+                    var dx = e.touches[0].clientX - touchStartX;
+                    var dy = e.touches[0].clientY - touchStartY;
+                    if (!dragging) {
+                      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+                        dragging = true;
+                      } else {
+                        return;
+                      }
+                    }
+                    if (hasSelection()) return;
+                    dragDeltaX = dx;
+                    var vw = Math.max(1, window.innerWidth);
+                    var resistance = ((pageIndex === 0 && dx > 0) || (pageIndex === totalPages - 1 && dx < 0)) ? 0.28 : 0.92;
+                    content.style.transition = 'none';
+                    content.style.transform = 'translate3d(' + (-pageIndex * vw + dx * resistance) + 'px, 0, 0)';
+                    if (opts.pageAnim === 'curl') {
+                      var frac = Math.min(1, Math.abs(dx) / (vw * 0.6));
+                      shade.style.transition = 'none';
+                      shade.style.opacity = String(frac * 0.72);
+                      shade.style.transform = 'translate3d(' + ((dx < 0 ? 40 : -40) + (dx / vw) * 70) + '%, 0, 0)';
+                    }
+                  }, { passive: true });
+
+                  viewport.addEventListener('touchend', function(e) {
+                    if (e.changedTouches.length !== 1) return;
+                    var endX = e.changedTouches[0].clientX;
+                    var endY = e.changedTouches[0].clientY;
+                    var dx = endX - touchStartX;
+                    var dy = endY - touchStartY;
+                    var dt = Date.now() - touchStartTime;
+
+                    if (dragging && opts.pageMode === 'paginated') {
+                      dragging = false;
+                      var vw = Math.max(1, window.innerWidth);
+                      var threshold = Math.min(90, vw * 0.16);
+                      if (dx < -threshold || (dx < -28 && dt < 220)) {
+                        nextPage();
+                      } else if (dx > threshold || (dx > 28 && dt < 220)) {
+                        prevPage();
+                      } else {
+                        applyTransform(pageIndex, true, 0);
+                      }
+                      return;
+                    }
+
+                    // Simple tap detection (ignore clicks on links or active text selection)
+                    if (Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 350 && !hasSelection()) {
+                      var target = e.target;
+                      if (target && target.closest && target.closest('a[href]')) return;
+                      var vw = Math.max(1, window.innerWidth);
+                      var ratioX = endX / vw;
+                      if (ratioX < 0.28) {
+                        prevPage();
+                      } else if (ratioX > 0.72) {
+                        nextPage();
+                      } else if (bridge()) {
+                        bridge().onToggleMenu();
+                      }
+                    }
+                  }, { passive: true });
+
+                  var scrollTimer = null;
+                  window.addEventListener('scroll', function() {
+                    if (opts.pageMode !== 'scroll') return;
+                    clearTimeout(scrollTimer);
+                    scrollTimer = setTimeout(reportState, 90);
+                  }, { passive: true });
+
+                  window.addEventListener('resize', function() {
+                    layout(true);
+                  });
+
+                  window.__tbUpdateOptions = function(newOpts) {
+                    var modeChanged = newOpts.pageMode !== opts.pageMode;
+                    opts = newOpts;
+                    if (modeChanged) {
+                      layout(false, lastReportedRatio >= 0 ? lastReportedRatio : 0);
+                    } else {
+                      layout(true);
+                    }
+                  };
+                  window.__tbNextPage = nextPage;
+                  window.__tbPrevPage = prevPage;
+                  window.__tbGoToRatio = function(r) {
+                    var clamped = Math.max(0, Math.min(1, r));
+                    lastReportedRatio = clamped;
+                    if (opts.pageMode === 'scroll') {
+                      var maxS = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+                      window.scrollTo(0, clamped * maxS);
+                      reportState();
+                    } else {
+                      var idx = Math.round(clamped * Math.max(0, totalPages - 1));
+                      goToPage(idx, false);
+                    }
+                  };
+                  window.__tbHighlight = highlightAndJump;
+                  window.__tbUpdateInsets = function(topDp, botDp) {
+                    init.topInset = Math.max(38, topDp + 34);
+                    init.bottomInset = Math.max(38, botDp + 34);
+                    layout(true);
+                  };
+
+                  function finishInit() {
+                    lastReportedRatio = init.ratio || 0;
+                    layout(false, init.ratio || 0);
+                    if (init.searchQuery) {
+                      highlightAndJump(init.searchQuery, init.searchOccurrence || 0);
+                    } else if (init.fragment) {
+                      var fragEl = document.getElementById(init.fragment);
+                      if (fragEl) scrollToElement(fragEl);
+                    }
+                  }
+
+                  if (document.readyState === 'loading') {
+                    document.addEventListener('DOMContentLoaded', finishInit);
+                  } else {
+                    finishInit();
+                  }
+                  window.addEventListener('load', function() {
+                    if (!init.searchQuery && !init.fragment) {
+                      layout(true);
+                    }
+                  });
+                })();
+              </script>
+            </body>
+            </html>
+        """.trimIndent()
+    }
+
+    private fun escapeHtmlAttr(value: String): String {
+        return value
+            .replace("&", "&amp;")
+            .replace("\"", "&quot;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+    }
+
+    @Serializable
+    private data class InitPayload(
+        val ratio: Float,
+        val fragment: String?,
+        val searchQuery: String?,
+        val searchOccurrence: Int,
+        val topInset: Int,
+        val bottomInset: Int,
+    )
+}

@@ -88,3 +88,9 @@
 -keep interface com.google.mlkit.** { *; }
 -keep class com.google.android.gms.internal.mlkit_** { *; }
 -dontwarn com.google.mlkit.**
+
+# Offline EPUB reader WebView JS bridge (TankobonEpub)
+-keepattributes JavascriptInterface
+-keepclassmembers class eu.kanade.tachiyomi.ui.reader.epub.** {
+    @android.webkit.JavascriptInterface <methods>;
+}

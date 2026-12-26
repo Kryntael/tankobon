@@ -49,6 +49,7 @@ import com.google.android.material.transition.platform.MaterialContainerTransfor
 import com.hippo.unifile.UniFile
 import eu.kanade.core.util.ifSourcesLoaded
 import eu.kanade.domain.base.BasePreferences
+import eu.kanade.domain.chapter.model.toDbVolume
 import eu.kanade.presentation.reader.DisplayRefreshHost
 import eu.kanade.presentation.reader.OrientationSelectDialog
 import eu.kanade.presentation.reader.ReaderContentOverlay
@@ -72,6 +73,7 @@ import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.Success
 import eu.kanade.tachiyomi.ui.reader.character.CharacterCropDialog
 import eu.kanade.tachiyomi.ui.reader.character.CharacterListDialog
 import eu.kanade.tachiyomi.ui.reader.character.CharacterSaveDialog
+import eu.kanade.tachiyomi.ui.reader.epub.EpubReaderActivity
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderVolume
 import eu.kanade.tachiyomi.ui.reader.model.ViewerVolumes
@@ -95,14 +97,21 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.launch
 import logcat.LogPriority
+import mihon.core.archive.epubReader
 import tachiyomi.core.common.Constants
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.launchNonCancellable
+import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.chapter.interactor.GetVolume
+import tachiyomi.domain.manga.interactor.GetManga
+import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.util.collectAsState
+import tachiyomi.source.local.LocalSource
+import tachiyomi.source.local.io.Format
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.ByteArrayOutputStream
@@ -111,10 +120,20 @@ import kotlin.time.Duration.Companion.seconds
 class ReaderActivity : BaseActivity() {
 
     companion object {
-        fun newIntent(context: Context, mangaId: Long?, volumeId: Long?): Intent {
+        const val EXTRA_FORCE_IMAGE_MODE = "force_image_mode"
+
+        fun newIntent(
+            context: Context,
+            mangaId: Long?,
+            volumeId: Long?,
+            forceImageMode: Boolean = false,
+        ): Intent {
             return Intent(context, ReaderActivity::class.java).apply {
                 putExtra("manga", mangaId)
                 putExtra("chapter", volumeId)
+                if (forceImageMode) {
+                    putExtra(EXTRA_FORCE_IMAGE_MODE, true)
+                }
                 addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
         }
@@ -181,7 +200,18 @@ class ReaderActivity : BaseActivity() {
             }
             NotificationReceiver.dismissNotification(this, manga.hashCode(), Notifications.ID_NEW_CHAPTERS)
 
+            val forceImageMode = intent.getBooleanExtra(EXTRA_FORCE_IMAGE_MODE, false)
+
             lifecycleScope.launchNonCancellable {
+                if (!forceImageMode && shouldOpenInEpubReader(manga, chapter)) {
+                    withUIContext {
+                        if (!isFinishing && !isDestroyed) {
+                            startActivity(EpubReaderActivity.newIntent(this@ReaderActivity, manga, chapter))
+                            finish()
+                        }
+                    }
+                    return@launchNonCancellable
+                }
                 val initResult = viewModel.init(manga, chapter)
                 if (!initResult.getOrDefault(false)) {
                     val exception = initResult.exceptionOrNull() ?: IllegalStateException("Unknown err")
@@ -254,6 +284,20 @@ class ReaderActivity : BaseActivity() {
                 }
             }
             .launchIn(lifecycleScope)
+    }
+
+    private suspend fun shouldOpenInEpubReader(mangaId: Long, volumeId: Long): Boolean = withIOContext {
+        runCatching {
+            val manga = Injekt.get<GetManga>().await(mangaId) ?: return@withIOContext false
+            val volume = Injekt.get<GetVolume>().await(volumeId) ?: return@withIOContext false
+            val source = Injekt.get<SourceManager>().get(manga.source)
+            if (source !is LocalSource) return@withIOContext false
+            val format = source.getFormat(volume.toDbVolume())
+            if (format !is Format.Epub) return@withIOContext false
+            format.file.epubReader(this@ReaderActivity).use { it.isReflowableTextEpub() }
+        }.onFailure {
+            logcat(LogPriority.WARN, it) { "Unable to inspect EPUB text content; falling back to image reader" }
+        }.getOrDefault(false)
     }
 
     private fun ReaderActivityBinding.setComposeOverlay(): Unit = composeOverlay.setComposeContent {
