@@ -10,6 +10,27 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - `Fixed` - for any bug fixes.
 - `Other` - for technical stuff.
 
+## [v0.6.0-alpha.4] - 2026-12-27 (Pre-Alpha)
+### Fixed
+- **EPUB reader mobile 3D curl, Slide, and pagination stability.**
+  - Fixed backward 3D curl buffer inversion in `EpubPageCurlDriver` (`frontBitmap` always holds the moving page on top and `underBitmap` the resting page underneath).
+  - Synchronized destination snapshots with `WebView.postVisualStateCallback(...)` (90 ms fallback) so Chromium commits GPU tiles before snapshotting, eliminating stale/torn frames.
+  - Anchored finger drags smoothly to `dragDownX` and guarded overlapping tap/drag triggers during active turns to prevent jumps or page skips.
+  - Switched CSS column pagination to integer `getStride()` (eliminating subpixel drift on fractional-DPI displays), wrapped wide `pre`/`code`/`table` elements, prevented WebView overscroll during Slide drags (`passive: false` + `preventDefault()` + velocity tracking), widened mobile tap slop (`20px` / `420ms`), and added a subtle accent scroll progress hairline in Scroll mode.
+
+### Added
+- **Classic / Modern UI switcher.**
+  - Added `UiStyle` (`CLASSIC`, `MODERN`) under **Settings → Appearance → Interface style**.
+  - **Modern** adds a floating rounded pill bottom navigation bar in `HomeScreen` and grouped rounded surface cards with a `Kryntael/tankobon` badge in `MoreScreen`; **Classic** preserves the docked Material 3 layout.
+- **Direct Open & Import for EPUB and comic archives.**
+  - Registered `ACTION_VIEW` intent filters in `AndroidManifest.xml` for `.epub`, `.cbz`, `.cbr`, `.cb7`, `.cbt`, `.zip`, `.rar`, `.7z`, and `.tar` so Android shows **Tankobon** when opening supported files.
+  - Added `FileImportHelper` and an in-app `ImportFileDialog` (**Import & Read**, **Import to Library**, **Cancel**) that copies files directly into the local library folder, derives clean series titles, avoids overwriting collisions, extracts covers/metadata, and indexes volumes.
+
+### Changed
+- **Repository attribution & Discord removal.**
+  - Added a dedicated **Source repository** (`github.com/Kryntael/tankobon`) row on `AboutScreen` and repointed all user-facing help/troubleshooting links to `Kryntael/tankobon`.
+  - Updated `crash_screen_description` to point to GitHub Issues at `Kryntael/tankobon`, removed Discord overrides across all 46 non-base locales, and removed unused `app/google-services.json`.
+
 ## [v0.6.0-alpha.3] - 2026-12-27 (Pre-Alpha)
 ### Added
 - **Realistic 3D cylinder page-curl animations for the EPUB reader.**
