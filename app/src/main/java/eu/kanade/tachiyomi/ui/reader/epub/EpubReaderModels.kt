@@ -452,6 +452,26 @@ object EpubReaderHtmlBuilder {
                   font-weight: 600;
                   color: var(--tb-fg);
                 }
+                #tb-content pre, #tb-content code, #tb-content table {
+                  max-width: 100% !important;
+                  overflow-wrap: anywhere;
+                  word-break: break-word;
+                }
+                #tb-scroll-progress {
+                  pointer-events: none;
+                  position: fixed;
+                  top: 0;
+                  left: 0;
+                  height: 2.5px;
+                  width: 0%;
+                  background: var(--tb-accent);
+                  opacity: 0;
+                  z-index: 30;
+                  transition: opacity 200ms ease;
+                }
+                body.tb-scroll #tb-scroll-progress {
+                  opacity: 0.72;
+                }
                 body.tb-scroll .tb-chapter-nav {
                   display: block;
                 }
@@ -461,6 +481,7 @@ object EpubReaderHtmlBuilder {
               </style>
             </head>
             <body>
+              <div id="tb-scroll-progress"></div>
               <div id="tb-viewport">
                 $prevCardHtml
                 <div id="tb-content">$bodyHtml</div>
@@ -474,18 +495,33 @@ object EpubReaderHtmlBuilder {
                   var content = document.getElementById('tb-content');
                   var viewport = document.getElementById('tb-viewport');
                   var shade = document.getElementById('tb-curl-shade');
+                  var progressBar = document.getElementById('tb-scroll-progress');
                   var pageIndex = 0;
                   var totalPages = 1;
                   var touchStartX = 0;
                   var touchStartY = 0;
                   var touchStartTime = 0;
+                  var lastMoveX = 0;
+                  var lastMoveTime = 0;
                   var dragging = false;
                   var dragDeltaX = 0;
+                  var dragVelocityX = 0;
                   var animating = false;
                   var lastReportedRatio = -1;
 
                   function bridge() {
                     return window.TankobonEpub;
+                  }
+
+                  function getStride() {
+                    var cw = document.documentElement ? document.documentElement.clientWidth : 0;
+                    return Math.max(1, Math.floor(cw || window.innerWidth));
+                  }
+
+                  function updateScrollBar(ratio) {
+                    if (progressBar) {
+                      progressBar.style.width = (Math.min(1, Math.max(0, ratio)) * 100).toFixed(2) + '%';
+                    }
                   }
 
                   function reportState() {
@@ -494,18 +530,22 @@ object EpubReaderHtmlBuilder {
                     if (opts.pageMode === 'scroll') {
                       var maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
                       var ratio = maxScroll > 0 ? Math.min(1, Math.max(0, window.scrollY / maxScroll)) : 0;
+                      lastReportedRatio = ratio;
+                      updateScrollBar(ratio);
                       var estPages = Math.max(1, Math.ceil(document.documentElement.scrollHeight / Math.max(1, window.innerHeight)));
                       var estPage = Math.min(estPages - 1, Math.round(ratio * (estPages - 1)));
                       b.onPageState(estPage, estPages, ratio, snippetAtViewport());
                     } else {
                       var ratio = totalPages > 1 ? pageIndex / (totalPages - 1) : 0;
+                      lastReportedRatio = ratio;
                       b.onPageState(pageIndex, totalPages, ratio, snippetAtViewport());
                     }
                   }
 
                   function snippetAtViewport() {
                     try {
-                      var x = Math.min(window.innerWidth - 20, Math.max(20, opts.margin + 12));
+                      var stride = getStride();
+                      var x = Math.min(stride - 20, Math.max(20, opts.margin + 12));
                       var y = Math.min(window.innerHeight - 20, Math.max(20, init.topInset + 24));
                       var range = null;
                       if (document.caretRangeFromPoint) {
@@ -538,15 +578,22 @@ object EpubReaderHtmlBuilder {
 
                     if (opts.pageMode === 'scroll') {
                       document.body.className = 'tb-scroll';
+                      viewport.style.width = '100%';
+                      content.style.width = '';
                       content.style.columnWidth = '';
+                      content.style.webkitColumnWidth = '';
                       content.style.columnGap = '';
+                      content.style.webkitColumnGap = '';
+                      content.style.height = '';
                       content.style.transform = '';
                       content.style.transition = '';
                       content.style.opacity = '1';
                     } else {
                       document.body.className = 'tb-paginated';
-                      var vw = Math.max(1, window.innerWidth);
-                      var colW = Math.max(120, vw - opts.margin * 2);
+                      var stride = getStride();
+                      var colW = Math.max(120, stride - opts.margin * 2);
+                      viewport.style.width = stride + 'px';
+                      content.style.width = stride + 'px';
                       content.style.columnWidth = colW + 'px';
                       content.style.webkitColumnWidth = colW + 'px';
                       content.style.columnGap = (opts.margin * 2) + 'px';
@@ -556,21 +603,22 @@ object EpubReaderHtmlBuilder {
                   }
 
                   function computeTotalPages() {
-                    var vw = Math.max(1, window.innerWidth);
+                    var stride = getStride();
                     // Read scrollWidth after column layout settles.
-                    var sw = content.scrollWidth || vw;
-                    return Math.max(1, Math.round((sw + 1) / vw));
+                    var sw = content.scrollWidth || stride;
+                    return Math.max(1, Math.round((sw + 2) / stride));
                   }
 
                   function applyTransform(idx, animate, direction) {
-                    var vw = Math.max(1, window.innerWidth);
-                    var targetX = -idx * vw;
+                    var stride = getStride();
+                    var targetX = -idx * stride;
                     if (!animate || opts.pageAnim === 'none') {
                       content.style.transition = 'none';
                       content.style.transform = 'translate3d(' + targetX + 'px, 0, 0)';
                       content.style.opacity = '1';
                       shade.style.transition = 'none';
                       shade.style.opacity = '0';
+                      animating = false;
                       return;
                     }
                     animating = true;
@@ -593,9 +641,9 @@ object EpubReaderHtmlBuilder {
                         animating = false;
                       }, 370);
                     } else {
-                      content.style.transition = 'transform 260ms cubic-bezier(0.25, 0.9, 0.32, 1)';
+                      content.style.transition = 'transform 240ms cubic-bezier(0.2, 0.9, 0.3, 1)';
                       content.style.transform = 'translate3d(' + targetX + 'px, 0, 0)';
-                      setTimeout(function() { animating = false; }, 270);
+                      setTimeout(function() { animating = false; }, 255);
                     }
                   }
 
@@ -606,6 +654,7 @@ object EpubReaderHtmlBuilder {
                       if (typeof jumpRatio === 'number') {
                         var maxS = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
                         window.scrollTo(0, jumpRatio * maxS);
+                        updateScrollBar(jumpRatio);
                       }
                       reportState();
                       return;
@@ -708,11 +757,11 @@ object EpubReaderHtmlBuilder {
                       setTimeout(reportState, 80);
                       return;
                     }
-                    var vw = Math.max(1, window.innerWidth);
-                    var curX = -pageIndex * vw;
+                    var stride = getStride();
+                    var curX = -pageIndex * stride;
                     var rect = el.getBoundingClientRect();
                     var absoluteX = rect.left - curX;
-                    var targetIdx = Math.max(0, Math.min(totalPages - 1, Math.floor(absoluteX / vw)));
+                    var targetIdx = Math.max(0, Math.min(totalPages - 1, Math.floor(absoluteX / stride)));
                     goToPage(targetIdx, false);
                   }
 
@@ -726,29 +775,40 @@ object EpubReaderHtmlBuilder {
                     touchStartX = e.touches[0].clientX;
                     touchStartY = e.touches[0].clientY;
                     touchStartTime = Date.now();
+                    lastMoveX = touchStartX;
+                    lastMoveTime = touchStartTime;
                     dragging = false;
                     dragDeltaX = 0;
+                    dragVelocityX = 0;
                   }, { passive: true });
 
                   viewport.addEventListener('touchmove', function(e) {
                     if (opts.pageMode !== 'paginated' || e.touches.length !== 1 || animating) return;
-                    if (opts.pageMode === 'paginated' && opts.pageAnim === 'curl') return;
-                    var dx = e.touches[0].clientX - touchStartX;
-                    var dy = e.touches[0].clientY - touchStartY;
+                    if (opts.pageAnim === 'curl') return;
+                    var now = Date.now();
+                    var curX = e.touches[0].clientX;
+                    var curY = e.touches[0].clientY;
+                    var dx = curX - touchStartX;
+                    var dy = curY - touchStartY;
                     if (!dragging) {
-                      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+                      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) {
                         dragging = true;
                       } else {
                         return;
                       }
                     }
                     if (hasSelection()) return;
+                    if (e.cancelable) e.preventDefault();
+                    var dtMove = Math.max(1, now - lastMoveTime);
+                    dragVelocityX = (curX - lastMoveX) / dtMove;
+                    lastMoveX = curX;
+                    lastMoveTime = now;
                     dragDeltaX = dx;
-                    var vw = Math.max(1, window.innerWidth);
-                    var resistance = ((pageIndex === 0 && dx > 0) || (pageIndex === totalPages - 1 && dx < 0)) ? 0.28 : 0.92;
+                    var stride = getStride();
+                    var resistance = ((pageIndex === 0 && dx > 0) || (pageIndex === totalPages - 1 && dx < 0)) ? 0.25 : 0.96;
                     content.style.transition = 'none';
-                    content.style.transform = 'translate3d(' + (-pageIndex * vw + dx * resistance) + 'px, 0, 0)';
-                  }, { passive: true });
+                    content.style.transform = 'translate3d(' + (-pageIndex * stride + dx * resistance) + 'px, 0, 0)';
+                  }, { passive: false });
 
                   viewport.addEventListener('touchend', function(e) {
                     if (e.changedTouches.length !== 1) return;
@@ -760,11 +820,11 @@ object EpubReaderHtmlBuilder {
 
                     if (dragging && opts.pageMode === 'paginated' && opts.pageAnim !== 'curl') {
                       dragging = false;
-                      var vw = Math.max(1, window.innerWidth);
-                      var threshold = Math.min(90, vw * 0.16);
-                      if (dx < -threshold || (dx < -28 && dt < 220)) {
+                      var stride = getStride();
+                      var threshold = Math.min(96, stride * 0.16);
+                      if (dx < -threshold || dragVelocityX < -0.35 || (dx < -28 && dt < 240)) {
                         nextPage();
-                      } else if (dx > threshold || (dx > 28 && dt < 220)) {
+                      } else if (dx > threshold || dragVelocityX > 0.35 || (dx > 28 && dt < 240)) {
                         prevPage();
                       } else {
                         applyTransform(pageIndex, true, 0);
@@ -772,8 +832,8 @@ object EpubReaderHtmlBuilder {
                       return;
                     }
 
-                    // Simple tap detection (ignore clicks on links, chapter nav buttons, or selection)
-                    if (Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 350 && !hasSelection()) {
+                    // Mobile-friendly tap detection (ignore links, chapter nav buttons, or text selection)
+                    if (Math.abs(dx) < 20 && Math.abs(dy) < 20 && dt < 420 && !hasSelection()) {
                       var target = e.target;
                       if (target && target.closest && target.closest('a[href]')) return;
                       var navBtn = target && target.closest && target.closest('[data-nav]');
@@ -785,15 +845,15 @@ object EpubReaderHtmlBuilder {
                         }
                         return;
                       }
-                      var vw = Math.max(1, window.innerWidth);
-                      var ratioX = endX / vw;
+                      var stride = getStride();
+                      var ratioX = endX / stride;
                       var mode = opts.tapNavMode || 'standard';
                       if (mode === 'disabled') {
                         if (bridge()) bridge().onToggleMenu();
                       } else if (mode === 'right_hand') {
-                        if (ratioX < 0.20) {
+                        if (ratioX < 0.22) {
                           requestTurn(false);
-                        } else if (ratioX > 0.58) {
+                        } else if (ratioX > 0.56) {
                           requestTurn(true);
                         } else if (bridge()) {
                           bridge().onToggleMenu();
@@ -841,6 +901,7 @@ object EpubReaderHtmlBuilder {
                         var maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
                         var ratio = maxScroll > 0 ? Math.min(1, Math.max(0, window.scrollY / maxScroll)) : 0;
                         lastReportedRatio = ratio;
+                        updateScrollBar(ratio);
                         var estPages = Math.max(1, Math.ceil(document.documentElement.scrollHeight / Math.max(1, window.innerHeight)));
                         var estPage = Math.min(estPages - 1, Math.round(ratio * (estPages - 1)));
                         b.onPageState(estPage, estPages, ratio, '');
@@ -850,8 +911,10 @@ object EpubReaderHtmlBuilder {
                     scrollSnippetTimer = setTimeout(reportState, 240);
                   }, { passive: true });
 
+                  var resizeTimer = null;
                   window.addEventListener('resize', function() {
-                    layout(true);
+                    clearTimeout(resizeTimer);
+                    resizeTimer = setTimeout(function() { layout(true); }, 60);
                   });
 
                   window.__tbUpdateOptions = function(newOpts) {
@@ -880,11 +943,10 @@ object EpubReaderHtmlBuilder {
                     pageIndex = Math.max(0, Math.min(totalPages - 1, targetIdx));
                     lastReportedRatio = totalPages > 1 ? pageIndex / (totalPages - 1) : 0;
                     applyTransform(pageIndex, false, 0);
+                    void content.offsetHeight;
                     reportState();
                     requestAnimationFrame(function() {
-                      requestAnimationFrame(function() {
-                        if (bridge() && bridge().onCurlUnderReady) bridge().onCurlUnderReady(token);
-                      });
+                      if (bridge() && bridge().onCurlUnderReady) bridge().onCurlUnderReady(token);
                     });
                   };
                   window.__tbGoToRatio = function(r) {

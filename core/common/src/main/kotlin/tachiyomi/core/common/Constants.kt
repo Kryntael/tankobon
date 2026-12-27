@@ -1,8 +1,8 @@
 package tachiyomi.core.common
 
 object Constants {
-    const val URL_HELP = "https://mihon.app/docs/guides/troubleshooting/"
-    const val URL_HELP_UPCOMING = "https://mihon.app/docs/faq/updates/upcoming"
+    const val URL_HELP = "https://github.com/Kryntael/tankobon#readme"
+    const val URL_HELP_UPCOMING = "https://github.com/Kryntael/tankobon/releases"
 
     const val MANGA_EXTRA = "manga"
 

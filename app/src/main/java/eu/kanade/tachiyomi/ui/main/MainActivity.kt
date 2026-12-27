@@ -13,6 +13,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,27 +22,38 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.core.animation.doOnEnd
 import androidx.core.net.toUri
 import androidx.core.splashscreen.SplashScreen
@@ -70,10 +82,12 @@ import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.more.NewUpdateScreen
 import eu.kanade.tachiyomi.ui.more.OnboardingScreen
+import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.setting.SettingsScreen
 import eu.kanade.tachiyomi.util.system.dpToPx
 import eu.kanade.tachiyomi.util.system.isBenchmarkBuildType
 import eu.kanade.tachiyomi.util.system.isNavigationBarNeedsScrim
+import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.system.updaterEnabled
 import eu.kanade.tachiyomi.util.view.setComposeContent
 import kotlinx.coroutines.channels.awaitClose
@@ -98,6 +112,7 @@ import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import tachiyomi.source.local.LocalSource
 import uy.kohesive.injekt.injectLazy
+import java.util.Locale
 import kotlin.time.times
 
 class MainActivity : BaseActivity() {
@@ -113,6 +128,7 @@ class MainActivity : BaseActivity() {
     var ready = false
 
     private var navigator: Navigator? = null
+    private var pendingImportInfo by mutableStateOf<ImportFileInfo?>(null)
 
     init {
         registerSecureActivity(this)
@@ -230,6 +246,24 @@ class MainActivity : BaseActivity() {
                 if (!isBenchmarkBuildType) {
                     CheckForUpdates()
                     ShowOnboarding()
+                }
+
+                pendingImportInfo?.let { info ->
+                    ImportFileDialog(
+                        info = info,
+                        onDismiss = { pendingImportInfo = null },
+                        onImported = { result, openReader ->
+                            pendingImportInfo = null
+                            if (openReader) {
+                                startActivity(
+                                    ReaderActivity.newIntent(this@MainActivity, result.mangaId, result.volumeId),
+                                )
+                            } else {
+                                navigator.popUntilRoot()
+                                navigator.push(MangaScreen(result.mangaId))
+                            }
+                        },
+                    )
                 }
             }
         }
@@ -381,10 +415,20 @@ class MainActivity : BaseActivity() {
                 null
             }
             Intent.ACTION_VIEW -> {
-                // Handling opening of backup files
-                if (intent.data.toString().endsWith(".tachibk")) {
-                    navigator.popUntilRoot()
-                    navigator.push(RestoreBackupScreen(intent.data.toString()))
+                val uri = intent.data
+                if (uri != null) {
+                    // Handling opening of backup files
+                    if (uri.toString().endsWith(".tachibk", ignoreCase = true)) {
+                        navigator.popUntilRoot()
+                        navigator.push(RestoreBackupScreen(uri.toString()))
+                    } else {
+                        val importInfo = FileImportHelper.inspectUri(applicationContext, uri, intent.type)
+                        if (importInfo != null) {
+                            pendingImportInfo = importInfo
+                        } else {
+                            toast(MR.strings.import_dialog_unsupported)
+                        }
+                    }
                 }
                 null
             }
@@ -397,6 +441,144 @@ class MainActivity : BaseActivity() {
 
         ready = true
         return true
+    }
+
+    @Composable
+    private fun ImportFileDialog(
+        info: ImportFileInfo,
+        onDismiss: () -> Unit,
+        onImported: (ImportResult.Success, openReader: Boolean) -> Unit,
+    ) {
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+        var seriesTitle by remember(info) { mutableStateOf(info.suggestedSeriesTitle) }
+        var isImporting by remember(info) { mutableStateOf(false) }
+        var errorText by remember(info) { mutableStateOf<String?>(null) }
+
+        fun runImport(openReader: Boolean) {
+            if (isImporting) return
+            isImporting = true
+            errorText = null
+            scope.launch {
+                when (val result = FileImportHelper.importToLocalLibrary(context, info, seriesTitle)) {
+                    is ImportResult.Success -> onImported(result, openReader)
+                    ImportResult.NoStorageConfigured -> {
+                        errorText = context.getString(MR.strings.import_dialog_no_storage.resourceId)
+                        isImporting = false
+                    }
+                    ImportResult.UnsupportedFormat -> {
+                        errorText = context.getString(MR.strings.import_dialog_unsupported.resourceId)
+                        isImporting = false
+                    }
+                    is ImportResult.Error -> {
+                        errorText = context.getString(MR.strings.import_dialog_error.resourceId, result.message)
+                        isImporting = false
+                    }
+                }
+            }
+        }
+
+        AlertDialog(
+            onDismissRequest = { if (!isImporting) onDismiss() },
+            title = { Text(stringResource(MR.strings.import_dialog_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                        ) {
+                            Text(
+                                text = info.extension.uppercase(Locale.ROOT),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                        if (info.sizeBytes > 0L) {
+                            Text(
+                                text = formatImportSize(info.sizeBytes),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = info.fileName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+
+                    OutlinedTextField(
+                        value = seriesTitle,
+                        onValueChange = { seriesTitle = it },
+                        label = { Text("Series / folder name") },
+                        singleLine = true,
+                        enabled = !isImporting,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    if (isImporting) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = stringResource(MR.strings.import_dialog_importing),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+
+                    if (errorText != null) {
+                        Text(
+                            text = errorText.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        onClick = { runImport(openReader = false) },
+                        enabled = !isImporting,
+                    ) {
+                        Text(stringResource(MR.strings.import_dialog_add_library))
+                    }
+                    Button(
+                        onClick = { runImport(openReader = true) },
+                        enabled = !isImporting,
+                    ) {
+                        Text(stringResource(MR.strings.import_dialog_read_now))
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = onDismiss,
+                    enabled = !isImporting,
+                ) {
+                    Text(stringResource(MR.strings.action_cancel))
+                }
+            },
+        )
+    }
+}
+
+private fun formatImportSize(bytes: Long): String {
+    return when {
+        bytes >= 1024L * 1024L * 1024L -> String.format(Locale.ROOT, "%.1f GB", bytes / (1024f * 1024f * 1024f))
+        bytes >= 1024L * 1024L -> String.format(Locale.ROOT, "%.1f MB", bytes / (1024f * 1024f))
+        bytes >= 1024L -> String.format(Locale.ROOT, "%.0f KB", bytes / 1024f)
+        else -> "$bytes B"
     }
 }
 

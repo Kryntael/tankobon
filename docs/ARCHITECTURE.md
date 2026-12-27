@@ -1,8 +1,8 @@
 # Architecture
 
-Tankobon is an unofficial fork of [Mihon](https://github.com/mihonapp/mihon) (successor to
-Tachiyomi), narrowed to a **local-file-only, volume-based** manga reader. This page summarizes the
-module layout, what the fork removed vs. added, and roadmap status.
+Tankobon ([Kryntael/tankobon](https://github.com/Kryntael/tankobon)) is a privacy-focused,
+**local-file-only, volume-based** manga and EPUB reader. This page summarizes the module layout,
+what the project includes, and roadmap status.
 
 ## Module map
 

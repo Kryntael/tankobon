@@ -754,6 +754,7 @@ class EpubReaderActivity : BaseActivity() {
         fun onRequestCurlTurn(forward: Boolean) {
             runOnUiThread {
                 val driver = curlDriver ?: return@runOnUiThread
+                if (driver.isActive) return@runOnUiThread
                 val originIdx = currentPageIndex
                 val targetIdx = if (forward) {
                     (originIdx + 1).coerceAtMost(currentTotalPages - 1)
@@ -963,7 +964,8 @@ class EpubReaderActivity : BaseActivity() {
                                         velocityTracker?.addMovement(ev)
                                         val dx = ev.x - dragDownX
                                         val dy = ev.y - dragDownY
-                                        if (!dragActive && kotlin.math.abs(dx) > touchSlop &&
+                                        if (!dragActive && !driver.isActive &&
+                                            kotlin.math.abs(dx) > touchSlop &&
                                             kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.2f
                                         ) {
                                             val forward = dx < 0f
@@ -974,6 +976,7 @@ class EpubReaderActivity : BaseActivity() {
                                                 val bgInt = android.graphics.Color.parseColor(theme.bgHex)
                                                 val started = driver.beginDrag(
                                                     forward = forward,
+                                                    anchorX = dragDownX,
                                                     startX = ev.x,
                                                     startY = ev.y,
                                                     bgColor = bgInt,

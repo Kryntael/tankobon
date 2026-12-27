@@ -905,7 +905,7 @@
 
     <!-- Crash screen -->
     <string name="crash_screen_title">Whoops!</string>
-    <string name="crash_screen_description">%s ran into an unexpected error. We suggest you share the crash logs in our support channel on Discord.</string>
+    <string name="crash_screen_description">%s ran into an unexpected error. You can share the crash logs on GitHub Issues at Kryntael/tankobon.</string>
     <string name="crash_screen_restart_application">Restart the application</string>
 
     <!-- Stats screen -->
@@ -1027,5 +1027,23 @@
     <!-- EPUB reader settings -->
     <string name="pref_category_epub">EPUB &amp; Novel Reader</string>
     <string name="pref_epub_summary">Themes, fonts, page layout, warmth, tap zones</string>
+
+    <!-- UI style switcher -->
+    <string name="pref_ui_style">Interface style</string>
+    <string name="ui_style_classic">Classic</string>
+    <string name="ui_style_modern">Modern (Floating nav &amp; cards)</string>
+
+    <!-- Direct file import -->
+    <string name="import_open_with_label">Open with Tankobon</string>
+    <string name="import_dialog_title">Import to Tankobon</string>
+    <string name="import_dialog_read_now">Import &amp; Read</string>
+    <string name="import_dialog_add_library">Import to Library</string>
+    <string name="import_dialog_importing">Importing into local library…</string>
+    <string name="import_dialog_error">Could not import file: %s</string>
+    <string name="import_dialog_no_storage">Please set a storage folder in Settings → Data and storage first.</string>
+    <string name="import_dialog_unsupported">This file format is not supported by Tankobon.</string>
+
+    <!-- Repository attribution -->
+    <string name="about_source_repository">Source repository</string>
 
 </resources>

@@ -21,15 +21,17 @@ import kotlin.math.abs
 /**
  * Drives Tankobon's hardware-accelerated 3D cylinder [PageCurlView] over the EPUB [WebView].
  *
- * Flow (zero-flicker, zero WebView reflow during animation):
- * 1. Snapshot the outgoing page into `frontBitmap` cleared with the exact theme background color.
- * 2. Display `frontBitmap` flat on [curlView] so the user never sees an intermediate jump.
- * 3. Ask JS to jump immediately to the destination page and wait for double-`requestAnimationFrame`.
- * 4. Snapshot the rendered destination page into `underBitmap`, then animate the real 24x16
- *    cylinder curl mesh with [PageCurlGeometry] (critically damped spring on release, smooth
- *    thumb-lift arc on tap).
- * 5. On completion, hold the final flat bitmap until the WebView completes its next pre-draw,
- *    then clear the overlay back to `INVISIBLE`.
+ * Buffer mapping matches [PageCurlView]'s RIGHT_TO_LEFT semantics:
+ * - `frontBitmap` (`buffers.first`) is ALWAYS the page peeling off left (`0 -> 1`) or sweeping
+ *   back in from left (`1 -> 0`).
+ * - `underBitmap` (`buffers.second`) is ALWAYS the page resting underneath.
+ *
+ * Therefore:
+ * - Forward turn (`forward = true`): capture current page into `front`, then target (N+1) into `under`.
+ * - Backward turn (`forward = false`): capture current page into `under`, then target (N-1) into `front`.
+ *
+ * Synchronizes destination snapshots via [WebView.postVisualStateCallback] (with a short fallback
+ * timeout) so Chromium's compositor commits the new page tiles before we draw into the bitmap.
  */
 class EpubPageCurlDriver(
     private val webView: WebView,
@@ -53,10 +55,12 @@ class EpubPageCurlDriver(
     private var forwardTurn = true
     private var useBottomCorner = true
     private var anchorYCanonical = 0f
+    private var dragAnchorX = 0f
     private var lastTouchX = 0f
     private var lastTouchY = 0f
     private var lastProgress = 0f
     private var commitHapticFired = false
+    private var waitingCommitOverride: Boolean? = null
     private var onTurnComplete: ((committed: Boolean) -> Unit)? = null
 
     val isActive: Boolean
@@ -85,31 +89,41 @@ class EpubPageCurlDriver(
         curlView.setReaderBackgroundColor(bgColor)
 
         val buffers = curlView.obtainSnapshotBuffers(w, h) ?: return false
-        captureWebView(buffers.first, bgColor)
         fullBounds.set(0, 0, w, h)
-        curlView.prepareBackBuffer(bgColor, fullBounds)
-        curlView.showFinalPage(showUnder = false)
+        if (forward) {
+            captureWebView(buffers.first, bgColor)
+            curlView.prepareBackBuffer(bgColor, fullBounds)
+            curlView.showFinalPage(showUnder = false)
+        } else {
+            // For backward turns, the current page sits underneath while the previous page sweeps in.
+            captureWebView(buffers.second, bgColor)
+            curlView.showFinalPage(showUnder = true)
+        }
 
         forwardTurn = forward
         useBottomCorner = true
         anchorYCanonical = h.toFloat()
+        dragAnchorX = if (forward) w.toFloat() else 0f
         lastProgress = if (forward) 0f else 1f
         isDragging = false
         underReady = false
+        waitingCommitOverride = null
         onTurnComplete = onComplete
 
         val token = ++tokenCounter
         waitingToken = token
-        scheduleReadyTimeout(token, isTap = true)
+        scheduleReadyTimeout(token)
         requestUnderPage(token)
         return true
     }
 
     /**
-     * Starts an interactive finger-tracking 3D curl drag.
+     * Starts an interactive finger-tracking 3D curl drag anchored smoothly to [anchorX] (the
+     * initial ACTION_DOWN coordinate) so crossing touch slop never jumps the page inward.
      */
     fun beginDrag(
         forward: Boolean,
+        anchorX: Float,
         startX: Float,
         startY: Float,
         bgColor: Int,
@@ -125,25 +139,32 @@ class EpubPageCurlDriver(
         curlView.setReaderBackgroundColor(bgColor)
 
         val buffers = curlView.obtainSnapshotBuffers(w, h) ?: return false
-        captureWebView(buffers.first, bgColor)
         fullBounds.set(0, 0, w, h)
-        curlView.prepareBackBuffer(bgColor, fullBounds)
-        curlView.showFinalPage(showUnder = false)
+        if (forward) {
+            captureWebView(buffers.first, bgColor)
+            curlView.prepareBackBuffer(bgColor, fullBounds)
+            curlView.showFinalPage(showUnder = false)
+        } else {
+            captureWebView(buffers.second, bgColor)
+            curlView.showFinalPage(showUnder = true)
+        }
 
         forwardTurn = forward
         useBottomCorner = startY >= h * 0.45f
         anchorYCanonical = if (useBottomCorner) h.toFloat() else 0f
+        dragAnchorX = anchorX
         lastTouchX = startX
         lastTouchY = startY
         lastProgress = if (forward) 0f else 1f
         commitHapticFired = false
         isDragging = true
         underReady = false
+        waitingCommitOverride = null
         onTurnComplete = onComplete
 
         val token = ++tokenCounter
         waitingToken = token
-        scheduleReadyTimeout(token, isTap = false)
+        scheduleReadyTimeout(token)
         requestUnderPage(token)
         return true
     }
@@ -163,8 +184,7 @@ class EpubPageCurlDriver(
         val thresholdPassed = if (forwardTurn) {
             lastProgress >= COMMIT_THRESHOLD
         } else {
-            lastProgress <=
-                1f - COMMIT_THRESHOLD
+            lastProgress <= 1f - COMMIT_THRESHOLD
         }
         val flingCommit = if (forwardTurn) velocityX < -FLING_VELOCITY_PX else velocityX > FLING_VELOCITY_PX
         val flingCancel = if (forwardTurn) velocityX > FLING_VELOCITY_PX else velocityX < -FLING_VELOCITY_PX
@@ -175,26 +195,41 @@ class EpubPageCurlDriver(
         }
 
         if (!underReady) {
-            // User released before JS finished painting the under page; finish cleanly once ready.
             waitingCommitOverride = commit
             return
         }
-        val targetProgress = when {
-            forwardTurn && commit -> 1f
-            forwardTurn && !commit -> 0f
-            !forwardTurn && commit -> 0f
-            else -> 1f
-        }
+        val targetProgress = targetProgressFor(forwardTurn, commit)
         val progressVelocity = (-velocityX / w).coerceIn(-4f, 4f)
         startSpringSettle(lastProgress, targetProgress, progressVelocity, commit)
     }
 
-    private var waitingCommitOverride: Boolean? = null
-
     /**
-     * Called when JS finishes painting the destination page (double-`rAF`).
+     * Called when JS finishes positioning the destination page. Waits for Chromium's visual state
+     * commit via [WebView.postVisualStateCallback] so the captured bitmap never contains stale or
+     * half-rasterized tiles.
      */
     fun onUnderPageReady(token: Long) {
+        if (token != waitingToken) return
+        var handled = false
+        val captureAndStart = {
+            if (!handled && token == waitingToken) {
+                handled = true
+                captureDestinationAndBegin(token)
+            }
+        }
+        webView.postVisualStateCallback(
+            token,
+            object : WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) {
+                    mainHandler.post { captureAndStart() }
+                }
+            },
+        )
+        // Safety fallback if a WebView frame commit is coalesced or delayed during rapid gestures.
+        mainHandler.postDelayed({ captureAndStart() }, VISUAL_COMMIT_FALLBACK_MS)
+    }
+
+    private fun captureDestinationAndBegin(token: Long) {
         if (token != waitingToken) return
         clearReadyTimeout()
         waitingToken = 0L
@@ -203,10 +238,19 @@ class EpubPageCurlDriver(
         val h = webView.height
         val buffers = curlView.obtainSnapshotBuffers(w, h)
         if (buffers == null || w <= 0 || h <= 0) {
-            finishTurn(committed = true, showUnder = true)
+            finishTurn(committed = true, showUnder = forwardTurn)
             return
         }
-        captureWebView(buffers.second, currentBgColor)
+
+        fullBounds.set(0, 0, w, h)
+        if (forwardTurn) {
+            // Destination (N+1) rests underneath.
+            captureWebView(buffers.second, currentBgColor)
+        } else {
+            // Destination (N-1) sweeps in on top, so rebuild back buffer from it.
+            captureWebView(buffers.first, currentBgColor)
+            curlView.prepareBackBuffer(currentBgColor, fullBounds)
+        }
         underReady = true
 
         val queuedCommit = waitingCommitOverride
@@ -214,28 +258,43 @@ class EpubPageCurlDriver(
         if (isDragging) {
             renderDragFrame(lastTouchX, lastTouchY)
         } else if (queuedCommit != null) {
-            val targetProgress = when {
-                forwardTurn && queuedCommit -> 1f
-                forwardTurn && !queuedCommit -> 0f
-                !forwardTurn && queuedCommit -> 0f
-                else -> 1f
-            }
+            val targetProgress = targetProgressFor(forwardTurn, queuedCommit)
             startSpringSettle(lastProgress, targetProgress, 0f, queuedCommit)
         } else {
             startTapAnimator()
         }
     }
 
+    private fun targetProgressFor(forward: Boolean, commit: Boolean): Float = when {
+        forward && commit -> 1f
+        forward && !commit -> 0f
+        !forward && commit -> 0f
+        else -> 1f
+    }
+
+    private fun showUnderFor(forward: Boolean, commit: Boolean): Boolean =
+        if (forward) commit else !commit
+
     private fun renderDragFrame(touchX: Float, touchY: Float) {
         val w = webView.width.toFloat()
         val h = webView.height.toFloat()
         if (w <= 0f || h <= 0f) return
 
+        // Anchor the drag smoothly to the outer edge relative to the initial ACTION_DOWN position
+        // so one-handed thumb drags from the center of the phone feel natural without jumping.
+        val screenX = if (forwardTurn) {
+            val pull = (dragAnchorX - touchX).coerceAtLeast(0f)
+            (w - pull * DRAG_SENSITIVITY).coerceIn(0f, w)
+        } else {
+            val push = (touchX - dragAnchorX).coerceAtLeast(0f)
+            (push * DRAG_SENSITIVITY).coerceIn(0f, w)
+        }
+
         val state = PageCurlGeometry.computeStateFromScreen(
             mode = curlMode,
             viewW = w,
             viewH = h,
-            screenTouchX = touchX,
+            screenTouchX = screenX,
             screenTouchY = touchY,
             anchorYCanonical = anchorYCanonical,
         )
@@ -287,7 +346,7 @@ class EpubPageCurlDriver(
 
                 override fun onAnimationEnd(animation: Animator) {
                     if (!cancelled) {
-                        finishTurn(committed = true, showUnder = true)
+                        finishTurn(committed = true, showUnder = showUnderFor(forwardTurn, commit = true))
                     }
                 }
             })
@@ -300,7 +359,7 @@ class EpubPageCurlDriver(
         val w = webView.width.toFloat()
         val h = webView.height.toFloat()
         val distance = abs(targetP - startP)
-        val durationMs = (240L + (distance * 240L).toLong()).coerceIn(240L, 480L)
+        val durationMs = (220L + (distance * 240L).toLong()).coerceIn(220L, 460L)
         val corner = useBottomCorner
 
         val anim = ValueAnimator.ofFloat(0f, durationMs / 1000f).apply {
@@ -335,7 +394,7 @@ class EpubPageCurlDriver(
 
                 override fun onAnimationEnd(animation: Animator) {
                     if (!cancelled) {
-                        finishTurn(committed = committed, showUnder = committed)
+                        finishTurn(committed = committed, showUnder = showUnderFor(forwardTurn, commit = committed))
                     }
                 }
             })
@@ -362,15 +421,11 @@ class EpubPageCurlDriver(
         }
     }
 
-    private fun scheduleReadyTimeout(token: Long, isTap: Boolean) {
+    private fun scheduleReadyTimeout(token: Long) {
         clearReadyTimeout()
         val r = Runnable {
             if (waitingToken == token) {
-                if (isTap) {
-                    onUnderPageReady(token)
-                } else if (!isDragging) {
-                    onUnderPageReady(token)
-                }
+                captureDestinationAndBegin(token)
             }
         }
         timeoutRunnable = r
@@ -408,10 +463,12 @@ class EpubPageCurlDriver(
     }
 
     companion object {
-        private const val TAP_CURL_DURATION_MS = 480L
-        private const val READY_TIMEOUT_MS = 140L
+        private const val TAP_CURL_DURATION_MS = 460L
+        private const val VISUAL_COMMIT_FALLBACK_MS = 90L
+        private const val READY_TIMEOUT_MS = 220L
         private const val COMMIT_THRESHOLD = 0.28f
-        private const val FLING_VELOCITY_PX = 950f
-        private const val SPRING_OMEGA = 11.5f
+        private const val FLING_VELOCITY_PX = 900f
+        private const val DRAG_SENSITIVITY = 1.08f
+        private const val SPRING_OMEGA = 12.0f
     }
 }

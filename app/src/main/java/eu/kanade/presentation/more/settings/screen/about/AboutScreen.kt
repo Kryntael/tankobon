@@ -167,6 +167,14 @@ object AboutScreen : Screen() {
                 }
 
                 item {
+                    TextPreferenceWidget(
+                        title = stringResource(MR.strings.about_source_repository),
+                        subtitle = "github.com/Kryntael/tankobon",
+                        onPreferenceClick = { uriHandler.openUri("https://github.com/Kryntael/tankobon") },
+                    )
+                }
+
+                item {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

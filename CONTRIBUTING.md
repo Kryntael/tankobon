@@ -1,6 +1,6 @@
 Thanks for your interest in contributing to Tankobon!
 
-Tankobon is an unofficial fork of [Mihon](https://github.com/mihonapp/mihon). Please note that this fork's direction differs from upstream (local-file-only, volume-based reading, no extension system) — see the [README](./README.md) before proposing changes.
+Tankobon ([Kryntael/tankobon](https://github.com/Kryntael/tankobon)) is a privacy-focused, local-file-only, volume-based manga and EPUB reader for Android. Please read the [README](./README.md) before proposing changes.
 
 # Code contributions
 
@@ -39,6 +39,3 @@ When creating a fork, remember to:
     - Change or disable the [app update checker](./app/src/main/java/eu/kanade/tachiyomi/data/updater/AppUpdateChecker.kt)
 - To avoid installation conflicts:
     - Change the `applicationId` in [`build.gradle.kts`](./app/build.gradle.kts)
-- To avoid having your data polluting another app's analytics and crash report services:
-    - If you want to use Firebase analytics, replace [`google-services.json`](./app/src/standard/google-services.json) with your own
-</content>

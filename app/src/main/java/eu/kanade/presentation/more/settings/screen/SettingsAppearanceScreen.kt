@@ -14,6 +14,7 @@ import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.domain.ui.model.AppIcon
 import eu.kanade.domain.ui.model.TabletUiMode
 import eu.kanade.domain.ui.model.ThemeMode
+import eu.kanade.domain.ui.model.UiStyle
 import eu.kanade.domain.ui.model.setAppCompatDelegateThemeMode
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.screen.appearance.AppLanguageScreen
@@ -110,6 +111,11 @@ object SettingsAppearanceScreen : SearchableSettings {
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.pref_category_display),
             preferenceItems = listOf(
+                Preference.PreferenceItem.ListPreference(
+                    preference = uiPreferences.uiStyle,
+                    entries = UiStyle.entries.associateWith { stringResource(it.titleRes) },
+                    title = stringResource(MR.strings.pref_ui_style),
+                ),
                 Preference.PreferenceItem.ListPreference(
                     preference = uiPreferences.appIcon,
                     entries = AppIcon.entries.associateWith { stringResource(it.titleRes) },

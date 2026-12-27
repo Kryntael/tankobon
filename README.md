@@ -7,13 +7,13 @@
 ### A local-first, volume-based manga reader for Android
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-0877d2)](/LICENSE)
-[![Latest release](https://img.shields.io/github/v/release/mednasserallah/tankobon)](https://github.com/mednasserallah/tankobon/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/Kryntael/tankobon)](https://github.com/Kryntael/tankobon/releases/latest)
 
 </div>
 
-Tankobon is an **unofficial fork** of [Mihon](https://github.com/mihonapp/mihon) (successor to
-Tachiyomi) that reads manga you already own as local files, organized by **volume** instead of
-chapter. No remote sources, no extensions — just your on-device library.
+Tankobon ([Kryntael/tankobon](https://github.com/Kryntael/tankobon)) is a privacy-focused, local-first,
+volume-based manga and EPUB reader for Android. No tracking, no remote sources, no extensions — just
+your on-device library.
 
 ## Features
 
