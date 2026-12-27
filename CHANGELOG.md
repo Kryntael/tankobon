@@ -10,6 +10,26 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - `Fixed` - for any bug fixes.
 - `Other` - for technical stuff.
 
+## [v0.6.0-alpha.3] - 2026-12-27 (Pre-Alpha)
+### Added
+- **Realistic 3D cylinder page-curl animations for the EPUB reader.**
+  - Added `EpubPageCurlDriver` reusing Tankobon's hardware-accelerated `PageCurlView` and `PageCurlGeometry` (24×16 cylinder mesh, live finger-drag tracking, critically damped spring settling `omega = 11.5f`, subtle `CLOCK_TICK` haptic on commit threshold, double-`requestAnimationFrame` snapshot handoff, and `OneShotPreDrawListener` cleanup).
+  - Added `PageCurlView.setReaderBackgroundColor(...)` so all 5 EPUB themes (`Day`, `Sepia`, `Calm`, `Night`, `OLED`) tint the curled backside paper and shading naturally without changing the manga reader.
+  - Wrapped `WebView` + `PageCurlView` inside a touch-intercepting `FrameLayout` so drag curls stay conflict-free from JS gestures.
+- **Upgraded Vertical Scrolling reading mode.**
+  - Added inline **↑ Previous section** and **Next section →** navigation cards in scroll mode (hidden in paginated mode), `-webkit-overflow-scrolling: touch`, and `requestAnimationFrame`-throttled scroll progress updates (deferring snippet extraction until scrolling settles).
+- **Automatic in-app GitHub Releases updater.**
+  - Enabled `Config.enableUpdater` by default (`UPDATER_ENABLED = true`) unless `-Pdisable-updater` is passed and added `REQUEST_INSTALL_PACKAGES` to `AndroidManifest.xml` for in-app APK installation on Android 8+.
+  - Pointed `AppUpdateChecker` (`GITHUB_REPO = "Kryntael/tankobon"`) and `AboutScreen` GitHub link to this repository.
+  - Added channel-aware pre-release tracking in `ReleaseServiceImpl` / `GithubRelease` (pre-release installs check `/releases?per_page=10`, stable installs check `/releases/latest`) with full `Build.SUPPORTED_ABIS` matching and universal APK fallback.
+  - Replaced `GetApplicationRelease.isNewVersion` with proper SemVer + prerelease comparison (no false downgrades) and lowered background check cooldown from 3 days to 6 hours.
+
+### Improved
+- **Faster EPUB loading and smoother navigation.**
+  - Switched `EpubParser.getBookMetadata()` to TOC-first parsing (`nav.xhtml` / `toc.ncx`) so large books skip running Jsoup over every spine chapter on open.
+  - Added `ArchiveReader.readEntriesMatching(...)` and `EpubReader.preloadTextEntries()` for selective text/CSS/SVG preloading with a bounded 16 MB LRU cache for images and fonts.
+  - Added a 4-chapter rendered HTML cache (`chapterHtmlCache`) with background adjacent chapter pre-warming (`prewarmAdjacentChapters`) and 600 ms debounced progress saving.
+
 ## [v0.6.0-alpha.2] - 2026-12-26 (Pre-Alpha)
 ### Fixed
 - **EPUB reader: fixed `net::ERR_HTTP_RESPONSE_CODE_FAILURE` on `data:text/html;charset=utf-8;base64,` and initial blank page.**
